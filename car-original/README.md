@@ -8,7 +8,7 @@
 | --- | --- |
 | 发布指南中的 3.7.0 更新说明 | 公布中控包的版本、build、大小和 SHA-256，更新说明内没有 APK 下载链接 |
 | 市场静态索引及应用详情 JSON | 产品页名为 LIGHTBOX MAX，列出的下载条目为手机端 3.6.7，包名 `uk.xuewan.lightbox.mobile` |
-| 旧系统助手条目 | 列出 3.5.0 / build 6 的安装助手渠道 |
+| 旧系统浏览器教程与助手详情 | 网页和公开详情接口均返回 HTTP 200。5 个当前下载项均为安装助手 3.5.0 / build 6，每份 62,057 字节。15 个历史下载条目也未单列 MAX。教程在浏览器下载并打开助手后，才列出安装或更新 MAX 的操作。 [助手页面](https://app.xuewan.uk/app/24) · [旧版教程](https://app.xuewan.uk/docs/lightbox-help.html?v=78#car-installer) |
 | 手机 APK ZIP 和可读字符串 | 无独立 APK 条目，顶层 DEX 与明文资源中未发现指向该中控发布包的 URL |
 | Android 模拟器联网补测 | 学玩 HTTPS 通道可用。正式中控安装入口仍在设备识别阶段停止，未取得中控包下载链接。[联网测试记录](../tests/emulator-publisher-network.md) |
 
