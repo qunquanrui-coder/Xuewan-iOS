@@ -10,5 +10,6 @@
 | 市场静态索引及应用详情 JSON | 产品页名为 LIGHTBOX MAX，列出的下载条目为手机端 3.6.7，包名 `uk.xuewan.lightbox.mobile` |
 | 旧系统助手条目 | 列出 3.5.0 / build 6 的安装助手渠道 |
 | 手机 APK ZIP 和可读字符串 | 无独立 APK 条目，顶层 DEX 与明文资源中未发现指向该中控发布包的 URL |
+| Android 模拟器联网补测 | 学玩 HTTPS 通道可用。正式中控安装入口仍在设备识别阶段停止，未取得中控包下载链接。[联网测试记录](../tests/emulator-publisher-network.md) |
 
 发布方描述的是手机端找到受支持的目标屏幕后取得安装包。普通 Android 模拟器止于屏幕识别，尚未观察到其中控包下载请求。取得发布方提供的中控 APK 或授权下载链接后，在本目录保存并核对其大小、SHA-256、Manifest 与签名。[学玩安装指南](https://app.xuewan.uk/help#mobile-client) · [市场应用详情](https://app.xuewan.uk/app/19)
