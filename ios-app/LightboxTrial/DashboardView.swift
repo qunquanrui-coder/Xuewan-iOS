@@ -193,7 +193,7 @@ struct DashboardView: View {
             if let msg = store.vehicleBindingStatus {
                 Text(msg)
                     .font(.caption)
-                    .foregroundStyle(store.vehicleBindingError ? .red : .secondary)
+                    .foregroundStyle(store.vehicleBindingError ? Color.red : Color.secondary)
             }
 
             HStack(spacing: 10) {
@@ -262,7 +262,7 @@ struct DashboardView: View {
                 Spacer()
                 Text(adbBadgeText)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(store.connectedDeviceInfo == nil ? .secondary : .green)
+                    .foregroundStyle(store.connectedDeviceInfo == nil ? Color.secondary : Color.green)
             }
             if let info = store.connectedDeviceInfo {
                 Text("\(info.manufacturer) \(info.model) · Android \(info.androidVersion) · 当前目标 user \(store.selectedUserId)")

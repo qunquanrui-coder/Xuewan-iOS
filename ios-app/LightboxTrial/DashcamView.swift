@@ -57,7 +57,7 @@ struct DashcamView: View {
                         if let status = store.dashcamStatus {
                             Text(status)
                                 .font(.caption)
-                                .foregroundStyle(store.dashcamError == nil ? .secondary : .red)
+                                .foregroundStyle(store.dashcamError == nil ? Color.secondary : Color.red)
                         }
 
                         HStack(spacing: 10) {

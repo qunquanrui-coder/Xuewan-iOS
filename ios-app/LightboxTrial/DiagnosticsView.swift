@@ -29,7 +29,7 @@ struct DiagnosticsView: View {
                                     .foregroundStyle(.secondary)
                                 Text(entry.message)
                                     .font(.caption.monospaced())
-                                    .foregroundStyle(entry.isError ? .red : .primary)
+                                    .foregroundStyle(entry.isError ? Color.red : Color.primary)
                                     .textSelection(.enabled)
                             }
                             .padding(.vertical, 2)

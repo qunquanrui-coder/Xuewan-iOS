@@ -21,165 +21,12 @@ struct CarAppsView: View {
 
     var body: some View {
         List {
-            Section("当前车机空间") {
-                if let info = store.connectedDeviceInfo {
-                    HStack {
-                        Label("\(info.manufacturer) \(info.model)", systemImage: "car.fill")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Text("Android \(info.androidVersion)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Picker("管理目标空间", selection: $store.selectedUserId) {
-                        if info.users.isEmpty {
-                            Text("中控屏（user 12）").tag(12)
-                            Text("副驾屏（user 13）").tag(13)
-                            Text("后排吸顶屏（user 100）").tag(100)
-                            Text("系统主空间（user 0）").tag(0)
-                        } else {
-                            ForEach(info.users) { user in
-                                Text(user.displayTitle).tag(user.id)
-                            }
-                        }
-                    }
-
-                    Button {
-                        store.refreshCarAppsAndHealth()
-                    } label: {
-                        HStack {
-                            if store.isRefreshingCarApps {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "arrow.clockwise.circle.fill")
-                            }
-                            Text(store.isRefreshingCarApps ? "正在读取 user \(activeUserId) 应用与权限状态…" : "扫描 user \(activeUserId) 应用与权限体检")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.teal)
-                    .disabled(store.isRefreshingCarApps)
-                } else {
-                    Text("请先在「车机安装」页连接车机 ADB，即可管理各屏第三方应用与权限状态。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
+            spaceSection
             if let status = store.carMaintenanceStatus {
-                Section("LIGHTBOX 套件体检（user \(status.userId)）") {
-                    SuiteStatusRow(
-                        title: "LIGHTBOX MAX",
-                        installed: status.lightboxInstalled,
-                        version: status.lightboxVersionName.map { "v\($0)" + (status.lightboxVersionCode.map { " (\($0))" } ?? "") }
-                    )
-                    SuiteStatusRow(
-                        title: "LIGHTBOX 吸顶屏",
-                        installed: status.rearInstalled,
-                        version: status.rearVersionName.map { "v\($0)" }
-                    )
-                    SuiteStatusRow(
-                        title: "LIGHTBOX 壁纸",
-                        installed: status.wallpaperInstalled,
-                        version: status.wallpaperVersionName.map { "v\($0)" }
-                    )
-
-                    if status.lightboxInstalled {
-                        PermissionBadgeRow(
-                            title: "中控悬浮窗权限（SYSTEM_ALERT_WINDOW）",
-                            ok: status.lightboxOverlayAllowed
-                        )
-                    }
-                    if status.rearInstalled {
-                        PermissionBadgeRow(
-                            title: "后排全屏小按钮权限",
-                            ok: status.rearOverlayAllowed
-                        )
-                    }
-                    if status.lightboxInstalled {
-                        PermissionBadgeRow(
-                            title: "HUD 通知无障碍服务",
-                            ok: status.hudAccessibilityEnabled,
-                            detail: status.hudAccessibilityDeclared ? nil : "当前版本未声明"
-                        )
-                    }
-
-                    HStack(spacing: 10) {
-                        Button {
-                            store.repairCarLightboxPermissions()
-                        } label: {
-                            Label("修复悬浮窗与服务", systemImage: "wrench.and.screwdriver")
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.teal)
-                        .disabled(store.isRefreshingCarApps || (!status.lightboxInstalled && !status.rearInstalled))
-
-                        if status.lightboxInstalled && status.hudAccessibilityDeclared && !status.hudAccessibilityEnabled && status.userId <= 99 {
-                            Button {
-                                showHudEnableConfirm = true
-                            } label: {
-                                Label("开启 HUD 无障碍", systemImage: "accessibility")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(store.isRefreshingCarApps)
-                        }
-                    }
-
-                    if let note = store.carMaintenanceNote {
-                        Text(note)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                healthSection(status)
             }
-
             if !store.carThirdPartyApps.isEmpty {
-                Section("第三方应用列表（\(filteredApps.count)）") {
-                    ForEach(filteredApps) { app in
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(app.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                    if app.isLightboxFamily {
-                                        Text("官方套件")
-                                            .font(.caption2)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Color.teal.opacity(0.15), in: Capsule())
-                                            .foregroundStyle(.teal)
-                                    }
-                                    if !app.isInstalled {
-                                        Text("卸载残留")
-                                            .font(.caption2)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Color.orange.opacity(0.16), in: Capsule())
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
-                                Text(app.packageName)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(role: .destructive) {
-                                pendingUninstallApp = app
-                            } label: {
-                                Text(app.isInstalled ? "卸载" : "清理")
-                                    .font(.caption)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(store.isRefreshingCarApps)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
+                appsSection
             }
         }
         .navigationTitle("车机应用管理")
@@ -224,6 +71,189 @@ struct CarAppsView: View {
             Text("该操作会先读取车机当前已启用的无障碍服务列表，仅增量追加 LIGHTBOX HUD 服务并回读校验，不会覆盖原有无障碍设置。")
         }
     }
+
+    @ViewBuilder
+    private var spaceSection: some View {
+        Section("当前车机空间") {
+            if let info = store.connectedDeviceInfo {
+                HStack {
+                    Label("\(info.manufacturer) \(info.model)", systemImage: "car.fill")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("Android \(info.androidVersion)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Picker("管理目标空间", selection: $store.selectedUserId) {
+                    if info.users.isEmpty {
+                        Text("中控屏（user 12）").tag(12)
+                        Text("副驾屏（user 13）").tag(13)
+                        Text("后排吸顶屏（user 100）").tag(100)
+                        Text("系统主空间（user 0）").tag(0)
+                    } else {
+                        ForEach(info.users) { user in
+                            Text(user.displayTitle).tag(user.id)
+                        }
+                    }
+                }
+
+                Button {
+                    store.refreshCarAppsAndHealth()
+                } label: {
+                    HStack {
+                        if store.isRefreshingCarApps {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.clockwise.circle.fill")
+                        }
+                        Text(store.isRefreshingCarApps ? "正在读取 user \(activeUserId) 应用与权限状态…" : "扫描 user \(activeUserId) 应用与权限体检")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.teal)
+                .disabled(store.isRefreshingCarApps)
+            } else {
+                Text("请先在「车机安装」页连接车机 ADB，即可管理各屏第三方应用与权限状态。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func healthSection(_ status: CarMaintenanceStatus) -> some View {
+        let maxVersionText: String? = status.lightboxVersionName.map { name in
+            if let code = status.lightboxVersionCode {
+                return "v\(name) (\(code))"
+            }
+            return "v\(name)"
+        }
+        Section("LIGHTBOX 套件体检（user \(status.userId)）") {
+            SuiteStatusRow(
+                title: "LIGHTBOX MAX",
+                installed: status.lightboxInstalled,
+                version: maxVersionText
+            )
+            SuiteStatusRow(
+                title: "LIGHTBOX 吸顶屏",
+                installed: status.rearInstalled,
+                version: status.rearVersionName.map { "v\($0)" }
+            )
+            SuiteStatusRow(
+                title: "LIGHTBOX 壁纸",
+                installed: status.wallpaperInstalled,
+                version: status.wallpaperVersionName.map { "v\($0)" }
+            )
+
+            if status.lightboxInstalled {
+                PermissionBadgeRow(
+                    title: "中控悬浮窗权限（SYSTEM_ALERT_WINDOW）",
+                    ok: status.lightboxOverlayAllowed
+                )
+            }
+            if status.rearInstalled {
+                PermissionBadgeRow(
+                    title: "后排全屏小按钮权限",
+                    ok: status.rearOverlayAllowed
+                )
+            }
+            if status.lightboxInstalled {
+                PermissionBadgeRow(
+                    title: "HUD 通知无障碍服务",
+                    ok: status.hudAccessibilityEnabled,
+                    detail: status.hudAccessibilityDeclared ? nil : "当前版本未声明"
+                )
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    store.repairCarLightboxPermissions()
+                } label: {
+                    Label("修复悬浮窗与服务", systemImage: "wrench.and.screwdriver")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.teal)
+                .disabled(store.isRefreshingCarApps || (!status.lightboxInstalled && !status.rearInstalled))
+
+                if status.lightboxInstalled && status.hudAccessibilityDeclared && !status.hudAccessibilityEnabled && status.userId <= 99 {
+                    Button {
+                        showHudEnableConfirm = true
+                    } label: {
+                        Label("开启 HUD 无障碍", systemImage: "accessibility")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isRefreshingCarApps)
+                }
+            }
+
+            if let note = store.carMaintenanceNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var appsSection: some View {
+        Section("第三方应用列表（\(filteredApps.count)）") {
+            ForEach(filteredApps) { app in
+                CarAppRow(
+                    app: app,
+                    disabled: store.isRefreshingCarApps,
+                    onUninstall: { pendingUninstallApp = app }
+                )
+            }
+        }
+    }
+}
+
+private struct CarAppRow: View {
+    let app: CarInstalledApp
+    let disabled: Bool
+    let onUninstall: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(app.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    if app.isLightboxFamily {
+                        Text("官方套件")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.teal.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.teal)
+                    }
+                    if !app.isInstalled {
+                        Text("卸载残留")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.16), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Text(app.packageName)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(role: .destructive, action: onUninstall) {
+                Text(app.isInstalled ? "卸载" : "清理")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .disabled(disabled)
+        }
+        .padding(.vertical, 2)
+    }
 }
 
 private struct SuiteStatusRow: View {
@@ -266,7 +296,7 @@ private struct PermissionBadgeRow: View {
             } else {
                 Label(ok ? "已开启" : "未开启", systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(ok ? .green : .orange)
+                    .foregroundStyle(ok ? Color.green : Color.orange)
             }
         }
     }

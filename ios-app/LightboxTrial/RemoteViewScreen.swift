@@ -110,7 +110,7 @@ struct RemoteViewScreen: View {
                                             remote.activeCameraId == cam.id ? Color.teal : Color.secondary.opacity(0.14),
                                             in: Capsule()
                                         )
-                                        .foregroundStyle(remote.activeCameraId == cam.id ? .white : .primary)
+                                        .foregroundStyle(remote.activeCameraId == cam.id ? Color.white : Color.primary)
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(!cam.isAvailable)
