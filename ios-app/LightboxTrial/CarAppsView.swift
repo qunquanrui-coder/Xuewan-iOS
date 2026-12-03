@@ -93,7 +93,7 @@ struct CarAppsView: View {
                         Text("系统主空间（user 0）").tag(0)
                     } else {
                         ForEach(info.users) { user in
-                            Text(user.displayTitle).tag(user.id)
+                            Text(user.displayLabel).tag(user.id)
                         }
                     }
                 }
