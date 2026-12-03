@@ -2,13 +2,17 @@ import SwiftUI
 
 @main
 struct LightboxTrialApp: App {
+    @StateObject private var store = AppSessionStore()
+
     var body: some Scene {
         WindowGroup {
             TabView {
-                ConnectionView()
-                    .tabItem { Label("连接", systemImage: "dot.radiowaves.left.and.right") }
-                ToolsView()
-                    .tabItem { Label("文件与扫码", systemImage: "doc.viewfinder") }
+                ConnectionView(store: store)
+                    .tabItem { Label("连接与安装", systemImage: "dot.radiowaves.left.and.right") }
+                ToolsView(store: store)
+                    .tabItem { Label("扫码与工具", systemImage: "qrcode.viewfinder") }
+                DiagnosticsView(store: store)
+                    .tabItem { Label("状态与日志", systemImage: "list.bullet.rectangle") }
             }
             .tint(.teal)
         }

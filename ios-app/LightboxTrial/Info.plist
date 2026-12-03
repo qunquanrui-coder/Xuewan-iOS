@@ -22,8 +22,15 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_adb._tcp</string>
+        <string>_adb-tls-connect._tcp</string>
+    </array>
+    <key>NSCameraUsageDescription</key>
+    <string>使用相机扫描车机绑定二维码、热点二维码或 ADB 无线配对二维码。</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>连接您指定的已授权测试设备，检查其 ADB 首包响应。</string>
+    <string>发现并连接同一热点或局域网内的车机及已授权测试设备，执行 ADB 认证与 APK 安装。</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

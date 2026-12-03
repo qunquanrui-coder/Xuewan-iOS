@@ -1,15 +1,20 @@
 name: iOS Trial
 
 on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -23,7 +28,7 @@ jobs:
         run: |
           xcodebuild -version
           test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
-      - name: Test the Swift handshake codec
+      - name: Test the Swift protocol core
         run: swift test --package-path ios-app/Core
       - name: Build for the iOS Simulator
         run: |
@@ -46,6 +51,7 @@ jobs:
           /usr/bin/unzip -tq "$RUNNER_TEMP/LightboxTrial-unsigned.ipa"
           cd "$RUNNER_TEMP"
           /usr/bin/shasum -a 256 LightboxTrial-unsigned.ipa > LightboxTrial-unsigned.ipa.sha256
+          cat LightboxTrial-unsigned.ipa.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LightboxTrial-unsigned
@@ -53,7 +59,7 @@ jobs:
             ${{ runner.temp }}/LightboxTrial-unsigned.ipa
             ${{ runner.temp }}/LightboxTrial-unsigned.ipa.sha256
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
       - name: Launch on iPhone Duo and iPhone 17 simulators
         run: |
           app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app"
@@ -79,3 +85,32 @@ jobs:
             xcrun simctl launch "$udid" "$bundle_id"
             xcrun simctl shutdown "$udid"
           done
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha=$(awk '{print $1}' "$RUNNER_TEMP/LightboxTrial-unsigned.ipa.sha256")
+          notes=$(cat <<EOF
+          ## 学玩车机助手 iOS 试用版 ${TAG}
+
+          - 构建环境：Xcode 27.2 / iOS 27.2 SDK（最低支持 iOS 16.0，适配 iPhone 与 iPhone Duo）
+          - 已通过：Swift 协议单元测试、arm64 真机 IPA 结构与校验检查、iPhone Duo 与 iPhone 17 模拟器启动测试
+          - 安装方式：下载 \`LightboxTrial-unsigned.ipa\` 后通过 SideStore 签名安装
+          - IPA SHA-256：\`${sha}\`
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "$RUNNER_TEMP/LightboxTrial-unsigned.ipa" \
+              "$RUNNER_TEMP/LightboxTrial-unsigned.ipa.sha256" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "$RUNNER_TEMP/LightboxTrial-unsigned.ipa" \
+              "$RUNNER_TEMP/LightboxTrial-unsigned.ipa.sha256" \
+              --title "学玩车机助手 iOS 试用版 ${TAG}" \
+              --notes "$notes" \
+              --prerelease
+          fi

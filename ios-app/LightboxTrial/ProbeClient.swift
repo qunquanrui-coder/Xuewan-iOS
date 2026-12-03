@@ -57,8 +57,8 @@ enum ProbeClient {
                     }
                 }
                 self.connection.start(queue: self.queue)
-                self.queue.asyncAfter(deadline: .now() + 5) { [self] in
-                    finish(.failure(ProbeError.timedOut))
+                self.queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    self?.finish(.failure(ProbeError.timedOut))
                 }
             }
         }

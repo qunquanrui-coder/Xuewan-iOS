@@ -13,6 +13,16 @@
         A10000000000000000000006 /* ADBHandshake.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000106; };
         A10000000000000000000007 /* LocalEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000107; };
         A10000000000000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000108; };
+        A10000000000000000000011 /* ADBKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000111; };
+        A10000000000000000000012 /* ADBClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000112; };
+        A10000000000000000000013 /* DeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000113; };
+        A10000000000000000000014 /* AppSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000114; };
+        A10000000000000000000015 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000115; };
+        A10000000000000000000016 /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000116; };
+        A10000000000000000000021 /* ADBMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000121; };
+        A10000000000000000000022 /* ADBRSAPublicKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000122; };
+        A10000000000000000000023 /* ADBSyncProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000123; };
+        A10000000000000000000024 /* QRPayloadParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000124; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +36,16 @@
         A10000000000000000000108 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
         A10000000000000000000109 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
         A10000000000000000000110 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LightboxTrial.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        A10000000000000000000111 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBKeyStore.swift; sourceTree = "<group>"; };
+        A10000000000000000000112 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBClient.swift; sourceTree = "<group>"; };
+        A10000000000000000000113 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDiscovery.swift; sourceTree = "<group>"; };
+        A10000000000000000000114 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionStore.swift; sourceTree = "<group>"; };
+        A10000000000000000000115 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
+        A10000000000000000000116 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
+        A10000000000000000000121 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBMessage.swift; sourceTree = "<group>"; };
+        A10000000000000000000122 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBRSAPublicKey.swift; sourceTree = "<group>"; };
+        A10000000000000000000123 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBSyncProtocol.swift; sourceTree = "<group>"; };
+        A10000000000000000000124 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRPayloadParser.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -38,7 +58,9 @@
             isa = PBXGroup;
             children = (
                 A10000000000000000000101, A10000000000000000000102, A10000000000000000000103,
-                A10000000000000000000104, A10000000000000000000105, A10000000000000000000108,
+                A10000000000000000000104, A10000000000000000000105, A10000000000000000000111,
+                A10000000000000000000112, A10000000000000000000113, A10000000000000000000114,
+                A10000000000000000000115, A10000000000000000000116, A10000000000000000000108,
                 A10000000000000000000109,
             );
             path = LightboxTrial;
@@ -46,7 +68,11 @@
         };
         A10000000000000000000202 = {
             isa = PBXGroup;
-            children = (A10000000000000000000106, A10000000000000000000107);
+            children = (
+                A10000000000000000000106, A10000000000000000000107,
+                A10000000000000000000121, A10000000000000000000122,
+                A10000000000000000000123, A10000000000000000000124,
+            );
             name = LightboxProtocol;
             path = Core/Sources/LightboxProtocol;
             sourceTree = "<group>";
@@ -80,7 +106,10 @@
             files = (
                 A10000000000000000000001, A10000000000000000000002, A10000000000000000000003,
                 A10000000000000000000004, A10000000000000000000005, A10000000000000000000006,
-                A10000000000000000000007,
+                A10000000000000000000007, A10000000000000000000011, A10000000000000000000012,
+                A10000000000000000000013, A10000000000000000000014, A10000000000000000000015,
+                A10000000000000000000016, A10000000000000000000021, A10000000000000000000022,
+                A10000000000000000000023, A10000000000000000000024,
             );
             runOnlyForDeploymentPostprocessing = 0;
         };
@@ -155,10 +184,10 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 1;
+                CURRENT_PROJECT_VERSION = 2;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
-                MARKETING_VERSION = 0.1.0;
+                MARKETING_VERSION = 0.2.0;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -172,10 +201,10 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 1;
+                CURRENT_PROJECT_VERSION = 2;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
-                MARKETING_VERSION = 0.1.0;
+                MARKETING_VERSION = 0.2.0;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

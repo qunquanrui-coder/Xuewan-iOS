@@ -1,0 +1,457 @@
+import Dispatch
+import Foundation
+import Network
+
+enum ADBClientError: LocalizedError {
+    case invalidEndpoint
+    case connectionTimedOut
+    case authorizationTimedOut
+    case tlsRequired
+    case unexpectedResponse(String)
+    case streamRejected(String)
+    case streamClosed
+    case syncFailed(String)
+    case disconnected
+    case fileUnreadable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidEndpoint:
+            return "IPv4 地址或端口无效。"
+        case .connectionTimedOut:
+            return "连接或响应超时，请确认已连接车机热点并允许 iOS 局域网权限。"
+        case .authorizationTimedOut:
+            return "等待车机确认调试授权超时（60 秒）。请查看车机屏幕弹窗后重试。"
+        case .tlsRequired:
+            return "对端要求 ADB TLS 加密（STLS），当前端口仅支持 Android 无线调试配对通道，请优先尝试经典 ADB TCP 端口（如 5555）。"
+        case .unexpectedResponse(let detail):
+            return "对端返回了意外的 ADB 消息：\(detail)"
+        case .streamRejected(let dest):
+            return "对端拒绝打开 ADB 通道：\(dest)"
+        case .streamClosed:
+            return "ADB 数据通道在传输完成前被关闭。"
+        case .syncFailed(let detail):
+            return "文件上传失败：\(detail)"
+        case .disconnected:
+            return "连接已断开。"
+        case .fileUnreadable:
+            return "无法读取所选的 APK 文件。"
+        }
+    }
+}
+
+struct ADBDeviceInfo: Equatable, Sendable {
+    let endpoint: LocalEndpoint
+    let protocolVersion: UInt32
+    let peerMaxData: Int
+    let banner: ADBDeviceBanner
+    let manufacturer: String
+    let model: String
+    let androidVersion: String
+    let buildDisplay: String
+    let screenSize: String
+    let lightboxPackages: [String]
+}
+
+final class ADBConnection: @unchecked Sendable {
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "app.xuewan.adb.session")
+    private var protocolVersion: UInt32 = ADBMessage.legacyVersion
+    private var peerMaxData: Int = 4096
+    private var nextLocalId: UInt32 = 1
+    private var closed = false
+
+    let endpoint: LocalEndpoint
+    private(set) var banner: ADBDeviceBanner = ADBDeviceBanner(payload: Data())
+
+    private init(endpoint: LocalEndpoint, connection: NWConnection) {
+        self.endpoint = endpoint
+        self.connection = connection
+    }
+
+    static func connect(
+        to endpoint: LocalEndpoint,
+        identity: ADBKeyStore.Identity,
+        onStatus: @escaping @Sendable (String) -> Void
+    ) async throws -> ADBConnection {
+        guard let ipv4 = IPv4Address(endpoint.host),
+              let port = NWEndpoint.Port(rawValue: endpoint.port) else {
+            throw ADBClientError.invalidEndpoint
+        }
+        let nwConn = NWConnection(host: .ipv4(ipv4), port: port, using: .tcp)
+        let session = ADBConnection(endpoint: endpoint, connection: nwConn)
+        do {
+            onStatus("正在建立 TCP 连接 \(endpoint.host):\(endpoint.port)…")
+            try await session.waitUntilReady(timeout: 6)
+            onStatus("TCP 已连上，正在发送 ADB CNXN 握手…")
+            try await session.send(ADBMessage.connect())
+
+            var sentSignature = false
+            var sentPublicKey = false
+
+            while true {
+                let waitTimeout: TimeInterval = sentPublicKey ? 60 : 8
+                let message = try await session.readMessage(timeout: waitTimeout, isAuthorizationWait: sentPublicKey)
+                switch message.command {
+                case .cnxn:
+                    session.protocolVersion = message.arg0
+                    session.peerMaxData = max(4096, min(Int(message.arg1), Int(ADBMessage.defaultMaxData)))
+                    session.banner = ADBDeviceBanner(payload: message.payload)
+                    onStatus("ADB 握手完成：\(session.banner.displayName)")
+                    return session
+
+                case .auth:
+                    guard message.arg0 == ADBAuthType.token.rawValue else {
+                        throw ADBClientError.unexpectedResponse("AUTH arg0=\(message.arg0)")
+                    }
+                    if !sentSignature {
+                        sentSignature = true
+                        onStatus("对端要求 ADB 认证，正在使用本机 RSA 密钥签名…")
+                        let signature = try ADBKeyStore.signToken(message.payload, with: identity)
+                        try await session.send(ADBMessage.authSignature(signature))
+                    } else if !sentPublicKey {
+                        sentPublicKey = true
+                        onStatus("设备尚未信任本机密钥，已发送公钥。请在车机/Android 屏幕上点击“允许调试”（等待最多 60 秒）…")
+                        try await session.send(ADBMessage.authPublicKey(identity.adbPublicKeyPayload))
+                    } else {
+                        throw ADBClientError.unexpectedResponse("发送公钥后仍持续收到 AUTH TOKEN")
+                    }
+
+                case .stls:
+                    throw ADBClientError.tlsRequired
+
+                default:
+                    throw ADBClientError.unexpectedResponse("\(message.command)")
+                }
+            }
+        } catch {
+            session.disconnect()
+            throw error
+        }
+    }
+
+    func disconnect() {
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            self.closed = true
+            self.connection.stateUpdateHandler = nil
+            self.connection.cancel()
+        }
+    }
+
+    func fetchDeviceInfo() async throws -> ADBDeviceInfo {
+        let script = [
+            "echo MFR=$(getprop ro.product.manufacturer)",
+            "echo MDL=$(getprop ro.product.model)",
+            "echo REL=$(getprop ro.build.version.release)",
+            "echo BLD=$(getprop ro.build.display.id)",
+            "echo WMS=$(wm size 2>/dev/null | tr '\\n' ' ')",
+            "echo PKG=$(pm list packages 2>/dev/null | grep -iE 'lightbox|xuewan' | tr '\\n' ',')",
+        ].joined(separator: "; ")
+
+        let output = (try? await runShell(script, timeout: 12)) ?? ""
+        var map: [String: String] = [:]
+        for line in output.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2 {
+                map[String(parts[0]).trimmingCharacters(in: .whitespaces)] =
+                    String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let packages = (map["PKG"] ?? "")
+            .split(separator: ",")
+            .map { $0.replacingOccurrences(of: "package:", with: "").trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        return ADBDeviceInfo(
+            endpoint: endpoint,
+            protocolVersion: protocolVersion,
+            peerMaxData: peerMaxData,
+            banner: banner,
+            manufacturer: map["MFR"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
+            model: map["MDL"].flatMap { $0.isEmpty ? nil : $0 } ?? (banner.model ?? "未知设备"),
+            androidVersion: map["REL"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
+            buildDisplay: map["BLD"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
+            screenSize: map["WMS"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
+            lightboxPackages: packages
+        )
+    }
+
+    func runShell(_ command: String, timeout: TimeInterval = 30) async throws -> String {
+        let localId = allocateLocalId()
+        let remoteId = try await openStream(localId: localId, destination: "shell:\(command)", timeout: 10)
+        var collected = Data()
+
+        while true {
+            try Task.checkCancellation()
+            let msg = try await readMessage(timeout: timeout)
+            guard msg.arg1 == localId else { continue }
+            switch msg.command {
+            case .wrte:
+                collected.append(msg.payload)
+                try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
+            case .clse:
+                try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
+                return String(decoding: collected, as: UTF8.self)
+            case .okay:
+                continue
+            default:
+                continue
+            }
+        }
+    }
+
+    func pushAndInstallAPK(
+        from fileURL: URL,
+        onStatus: @escaping @Sendable (String) -> Void,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async throws -> String {
+        let scoped = fileURL.startAccessingSecurityScopedResource()
+        defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
+
+        guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              values.isRegularFile == true,
+              let totalSize = values.fileSize,
+              totalSize > 0 else {
+            throw ADBClientError.fileUnreadable
+        }
+
+        let remotePath = ADBSyncProtocol.safeRemoteAPKPath(fileName: fileURL.lastPathComponent)
+        onStatus("正在通过 ADB sync 上传至 \(remotePath)…")
+        try await pushFile(fileURL: fileURL, totalBytes: Int64(totalSize), remotePath: remotePath, onProgress: onProgress)
+
+        onStatus("上传完成，正在执行 pm install 安装…")
+        let installResult: Result<String, Error>
+        do {
+            let output = try await runShell("pm install -r -d '\(remotePath)' 2>&1", timeout: 120)
+            installResult = .success(output.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch {
+            installResult = .failure(error)
+        }
+        _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
+        return try installResult.get()
+    }
+
+    // MARK: - Sync Stream Upload
+
+    private func pushFile(
+        fileURL: URL,
+        totalBytes: Int64,
+        remotePath: String,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async throws {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+
+        let localId = allocateLocalId()
+        let remoteId = try await openStream(localId: localId, destination: "sync:", timeout: 10)
+        var incomingBuffer = Data()
+
+        func sendSyncBytes(_ bytes: Data) async throws {
+            var offset = 0
+            while offset < bytes.count {
+                try Task.checkCancellation()
+                let end = min(offset + peerMaxData, bytes.count)
+                let slice = Data(bytes[offset..<end])
+                offset = end
+                try await send(ADBMessage.write(localId: localId, remoteId: remoteId, payload: slice))
+                try await waitForOkay(localId: localId, remoteId: remoteId, incomingBuffer: &incomingBuffer)
+            }
+        }
+
+        try await sendSyncBytes(ADBSyncProtocol.sendHeader(remotePath: remotePath))
+
+        var sentBytes: Int64 = 0
+        let chunkLimit = min(ADBSyncProtocol.maxDataChunkSize, max(4096, peerMaxData - 8))
+        while let chunk = try handle.read(upToCount: chunkLimit), !chunk.isEmpty {
+            try Task.checkCancellation()
+            try await sendSyncBytes(ADBSyncProtocol.dataChunk(chunk))
+            sentBytes += Int64(chunk.count)
+            onProgress(sentBytes, totalBytes)
+        }
+
+        let mtime = UInt32(Date().timeIntervalSince1970)
+        try await sendSyncBytes(ADBSyncProtocol.done(mtime: mtime))
+
+        while true {
+            let status = ADBSyncProtocol.parseStatus(incomingBuffer)
+            switch status {
+            case .okay:
+                try? await sendSyncBytes(ADBSyncProtocol.quit())
+                try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
+                return
+            case .fail(let reason):
+                try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
+                throw ADBClientError.syncFailed(reason)
+            case .incomplete:
+                let msg = try await readMessage(timeout: 20)
+                guard msg.arg1 == localId else { continue }
+                switch msg.command {
+                case .wrte:
+                    incomingBuffer.append(msg.payload)
+                    try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
+                case .clse:
+                    throw ADBClientError.streamClosed
+                default:
+                    continue
+                }
+            }
+        }
+    }
+
+    private func openStream(localId: UInt32, destination: String, timeout: TimeInterval) async throws -> UInt32 {
+        try await send(ADBMessage.open(localId: localId, destination: destination))
+        while true {
+            let msg = try await readMessage(timeout: timeout)
+            guard msg.arg1 == localId else { continue }
+            switch msg.command {
+            case .okay:
+                return msg.arg0
+            case .clse:
+                throw ADBClientError.streamRejected(destination)
+            default:
+                continue
+            }
+        }
+    }
+
+    private func waitForOkay(localId: UInt32, remoteId: UInt32, incomingBuffer: inout Data) async throws {
+        while true {
+            let msg = try await readMessage(timeout: 20)
+            guard msg.arg1 == localId else { continue }
+            switch msg.command {
+            case .okay:
+                return
+            case .wrte:
+                incomingBuffer.append(msg.payload)
+                try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
+            case .clse:
+                throw ADBClientError.streamClosed
+            default:
+                continue
+            }
+        }
+    }
+
+    private func allocateLocalId() -> UInt32 {
+        defer { nextLocalId &+= 1 }
+        return nextLocalId
+    }
+
+    // MARK: - Low-Level NWConnection Framing
+
+    private func waitUntilReady(timeout: TimeInterval) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            var resumed = false
+            let finish: (Result<Void, Error>) -> Void = { result in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(with: result)
+            }
+            connection.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.connection.stateUpdateHandler = nil
+                    finish(.success(()))
+                case .failed(let error):
+                    self?.connection.stateUpdateHandler = nil
+                    finish(.failure(error))
+                case .cancelled:
+                    self?.connection.stateUpdateHandler = nil
+                    finish(.failure(ADBClientError.disconnected))
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                if !resumed {
+                    self?.connection.stateUpdateHandler = nil
+                    finish(.failure(ADBClientError.connectionTimedOut))
+                }
+            }
+        }
+    }
+
+    private func send(_ message: ADBMessage) async throws {
+        let skipChecksum = protocolVersion >= ADBMessage.skipChecksumVersion
+        let payload = message.encode(skipChecksum: skipChecksum)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { [weak self] in
+                guard let self, !self.closed else {
+                    continuation.resume(throwing: ADBClientError.disconnected)
+                    return
+                }
+                self.connection.send(content: payload, completion: .contentProcessed { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: ())
+                    }
+                })
+            }
+        }
+    }
+
+    private func readMessage(timeout: TimeInterval, isAuthorizationWait: Bool = false) async throws -> ADBMessage {
+        let headerData = try await readExact(ADBMessage.headerSize, timeout: timeout, isAuthorizationWait: isAuthorizationWait)
+        let header = try ADBMessage.Header(data: headerData)
+        let payload: Data
+        if header.dataLength > 0 {
+            payload = try await readExact(header.dataLength, timeout: max(timeout, 15), isAuthorizationWait: false)
+        } else {
+            payload = Data()
+        }
+        return try ADBMessage.decode(header: header, payload: payload, protocolVersion: protocolVersion)
+    }
+
+    private func readExact(_ count: Int, timeout: TimeInterval, isAuthorizationWait: Bool) async throws -> Data {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            queue.async { [weak self] in
+                guard let self, !self.closed else {
+                    continuation.resume(throwing: ADBClientError.disconnected)
+                    return
+                }
+                var resumed = false
+                let finish: (Result<Data, Error>) -> Void = { result in
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(with: result)
+                }
+
+                self.queue.asyncAfter(deadline: .now() + timeout) {
+                    if !resumed {
+                        finish(.failure(isAuthorizationWait ? ADBClientError.authorizationTimedOut : ADBClientError.connectionTimedOut))
+                    }
+                }
+
+                func receiveNext(collected: Data) {
+                    guard !resumed else { return }
+                    let remaining = count - collected.count
+                    if remaining == 0 {
+                        finish(.success(collected))
+                        return
+                    }
+                    self.connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { chunk, _, isComplete, error in
+                        guard !resumed else { return }
+                        if let error {
+                            finish(.failure(error))
+                            return
+                        }
+                        var next = collected
+                        if let chunk { next.append(chunk) }
+                        if next.count == count {
+                            finish(.success(next))
+                        } else if isComplete || (chunk?.isEmpty ?? true) {
+                            finish(.failure(ADBClientError.disconnected))
+                        } else {
+                            receiveNext(collected: next)
+                        }
+                    }
+                }
+
+                receiveNext(collected: Data())
+            }
+        }
+    }
+}
