@@ -50,6 +50,8 @@ final class AppSessionStore: ObservableObject {
     // Local custom APK & active install progress
     @Published var selectedAPKURL: URL?
     @Published var apkFingerprint: LocalInspection.APKFingerprint?
+    @Published var customAPKError: String?
+    @Published var isImportingAPK = false
     @Published var isInstalling = false
     @Published var installProgress: Double = 0
     @Published var installStatus: String?
@@ -82,7 +84,30 @@ final class AppSessionStore: ObservableObject {
         self.host = UserDefaults.standard.string(forKey: "last_adb_host") ?? ""
         self.port = UserDefaults.standard.string(forKey: "last_adb_port") ?? "5555"
         self.localWiFiIP = DeviceDiscovery.currentWiFiIPv4()
+        LocalInspection.ensureDocumentsFolderVisible()
         reloadCachedOfficialAPKs()
+    }
+
+    func importCustomAPK(from url: URL) {
+        customAPKError = nil
+        isImportingAPK = true
+        appendLog("正在导入本机 APK：\(url.lastPathComponent)…")
+        Task {
+            defer { isImportingAPK = false }
+            do {
+                let imported = try await Task.detached(priority: .userInitiated) {
+                    try LocalInspection.importAndFingerprint(url)
+                }.value
+                self.selectedAPKURL = imported.localCopyURL
+                self.apkFingerprint = imported.fingerprint
+                self.installStatus = nil
+                self.installOutput = nil
+                self.appendLog("已导入本机 APK：\(imported.fingerprint.name)（\(imported.fingerprint.size) 字节）")
+            } catch {
+                self.customAPKError = error.localizedDescription
+                self.appendLog("导入本机 APK 失败：\(error.localizedDescription)", isError: true)
+            }
+        }
     }
 
     var endpoint: LocalEndpoint? {

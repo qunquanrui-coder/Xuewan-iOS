@@ -20,6 +20,7 @@
         A10000000000000000000015 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000115; };
         A10000000000000000000016 /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000116; };
         A10000000000000000000017 /* OfficialOTAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000117; };
+        A10000000000000000000018 /* DocumentAPKPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000118; };
         A10000000000000000000021 /* ADBMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000121; };
         A10000000000000000000022 /* ADBRSAPublicKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000122; };
         A10000000000000000000023 /* ADBSyncProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000123; };
@@ -45,6 +46,7 @@
         A10000000000000000000115 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
         A10000000000000000000116 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
         A10000000000000000000117 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficialOTAClient.swift; sourceTree = "<group>"; };
+        A10000000000000000000118 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentAPKPicker.swift; sourceTree = "<group>"; };
         A10000000000000000000121 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBMessage.swift; sourceTree = "<group>"; };
         A10000000000000000000122 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBRSAPublicKey.swift; sourceTree = "<group>"; };
         A10000000000000000000123 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADBSyncProtocol.swift; sourceTree = "<group>"; };
@@ -65,7 +67,7 @@
                 A10000000000000000000104, A10000000000000000000105, A10000000000000000000111,
                 A10000000000000000000112, A10000000000000000000113, A10000000000000000000114,
                 A10000000000000000000115, A10000000000000000000116, A10000000000000000000117,
-                A10000000000000000000108, A10000000000000000000109,
+                A10000000000000000000118, A10000000000000000000108, A10000000000000000000109,
             );
             path = LightboxTrial;
             sourceTree = "<group>";
@@ -113,9 +115,9 @@
                 A10000000000000000000004, A10000000000000000000005, A10000000000000000000006,
                 A10000000000000000000007, A10000000000000000000011, A10000000000000000000012,
                 A10000000000000000000013, A10000000000000000000014, A10000000000000000000015,
-                A10000000000000000000016, A10000000000000000000017, A10000000000000000000021,
-                A10000000000000000000022, A10000000000000000000023, A10000000000000000000024,
-                A10000000000000000000025,
+                A10000000000000000000016, A10000000000000000000017, A10000000000000000000018,
+                A10000000000000000000021, A10000000000000000000022, A10000000000000000000023,
+                A10000000000000000000024, A10000000000000000000025,
             );
             runOnlyForDeploymentPostprocessing = 0;
         };
@@ -190,10 +192,10 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 7;
+                CURRENT_PROJECT_VERSION = 8;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
-                MARKETING_VERSION = 0.3.3;
+                MARKETING_VERSION = 0.3.4;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -207,10 +209,10 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 7;
+                CURRENT_PROJECT_VERSION = 8;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
-                MARKETING_VERSION = 0.3.3;
+                MARKETING_VERSION = 0.3.4;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

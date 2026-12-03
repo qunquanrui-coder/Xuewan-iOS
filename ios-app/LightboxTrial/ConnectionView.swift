@@ -6,8 +6,6 @@ struct ConnectionView: View {
     @ObservedObject var store: AppSessionStore
     @FocusState private var editing: Field?
     @State private var pickingAPK = false
-    @State private var apkError: String?
-    @State private var inspectingAPK = false
     @State private var documentsFiles: [URL] = []
 
     private enum Field { case host, port }
@@ -35,7 +33,17 @@ struct ConnectionView: View {
                     Button("完成") { editing = nil }
                 }
             }
-            .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item, .data, .content], onCompletion: handlePickedAPK)
+            .sheet(isPresented: $pickingAPK) {
+                DocumentAPKPicker(
+                    onPick: { url in
+                        pickingAPK = false
+                        store.importCustomAPK(from: url)
+                    },
+                    onCancel: {
+                        pickingAPK = false
+                    }
+                )
+            }
             .onAppear {
                 store.refreshNetworkInfo()
                 store.reloadCachedOfficialAPKs()
@@ -406,18 +414,18 @@ struct ConnectionView: View {
             } label: {
                 Label(store.apkFingerprint == nil ? "从「文件」选择本机 APK" : "更换本机 APK 文件", systemImage: "doc.badge.plus")
             }
-            .disabled(store.isInstalling || inspectingAPK)
+            .disabled(store.isInstalling || store.isImportingAPK)
 
             Button {
                 documentsFiles = LocalInspection.listDocumentsFiles()
             } label: {
                 Label("刷新「我的 iPhone → 车机连接」目录（\(documentsFiles.count) 个文件）", systemImage: "folder")
             }
-            .disabled(store.isInstalling || inspectingAPK)
+            .disabled(store.isInstalling || store.isImportingAPK)
 
             ForEach(documentsFiles, id: \.path) { fileURL in
                 Button {
-                    importLocalFile(fileURL)
+                    store.importCustomAPK(from: fileURL)
                 } label: {
                     HStack {
                         Label(fileURL.lastPathComponent, systemImage: "doc.zipper")
@@ -430,10 +438,10 @@ struct ConnectionView: View {
                     }
                 }
                 .foregroundStyle(.primary)
-                .disabled(store.isInstalling || inspectingAPK)
+                .disabled(store.isInstalling || store.isImportingAPK)
             }
 
-            if inspectingAPK {
+            if store.isImportingAPK {
                 ProgressView("正在导入、校验 APK 与计算 SHA-256…")
             }
 
@@ -455,46 +463,14 @@ struct ConnectionView: View {
                 .disabled(!isConnected || store.isInstalling)
             }
 
-            if let apkError {
+            if let apkError = store.customAPKError {
                 Label(apkError, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.red)
             }
         } header: {
             Text("本地自定义 APK 安装")
         } footer: {
-            Text("如果「文件」选择器里文件名后缀不是 .apk（如 .apk.1 2）导致灰显点不动，可先把文件放进「我的 iPhone → 车机连接」文件夹再点上方刷新直接选用，或在「文件」中改回 .apk 后缀。")
-        }
-    }
-
-    private func handlePickedAPK(_ result: Result<URL, Error>) {
-        apkError = nil
-        switch result {
-        case .failure(let error):
-            if (error as NSError).code != NSUserCancelledError {
-                apkError = error.localizedDescription
-            }
-        case .success(let url):
-            importLocalFile(url)
-        }
-    }
-
-    private func importLocalFile(_ url: URL) {
-        apkError = nil
-        inspectingAPK = true
-        Task { @MainActor in
-            defer { inspectingAPK = false }
-            do {
-                let imported = try await Task.detached(priority: .userInitiated) {
-                    try LocalInspection.importAndFingerprint(url)
-                }.value
-                store.selectedAPKURL = imported.localCopyURL
-                store.apkFingerprint = imported.fingerprint
-                store.installStatus = nil
-                store.installOutput = nil
-                store.appendLog("已导入本机 APK：\(imported.fingerprint.name)（\(imported.fingerprint.size) 字节）")
-            } catch {
-                apkError = error.localizedDescription
-            }
+            Text("三种方式任选：1）点上方直接从「文件」选取；2）在系统「文件」App 把 APK 放进「我的 iPhone → 车机连接」后点刷新；3）在「文件」/ 微信 / QQ 点 APK 的「共享 → 车机连接」直接导入。")
         }
     }
 }

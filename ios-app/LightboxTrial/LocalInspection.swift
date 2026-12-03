@@ -106,8 +106,21 @@ enum LocalInspection {
         )
     }
 
+    private static let folderMarkerName = "把APK放到这里.txt"
+
+    /// Ensures the app's Documents directory contains a small marker file so iOS Files app always displays "我的 iPhone → 车机连接".
+    static func ensureDocumentsFolderVisible() {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let marker = docs.appendingPathComponent(folderMarkerName)
+        if !FileManager.default.fileExists(atPath: marker.path) {
+            let text = "把任意车机 APK 文件拷入本文件夹后，回到「车机连接」App 点击刷新即可直接选用安装。\n"
+            try? Data(text.utf8).write(to: marker, options: .atomic)
+        }
+    }
+
     /// Lists regular files placed directly inside the app's Documents folder ("我的 iPhone → 车机连接").
     static func listDocumentsFiles() -> [URL] {
+        ensureDocumentsFolderVisible()
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
               let entries = try? FileManager.default.contentsOfDirectory(
                   at: docs,
@@ -116,8 +129,9 @@ enum LocalInspection {
               ) else {
             return []
         }
-        return entries.filter {
-            (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        return entries.filter { url in
+            guard url.lastPathComponent != folderMarkerName else { return false }
+            return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         }.sorted { lhs, rhs in
             let d1 = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let d2 = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
