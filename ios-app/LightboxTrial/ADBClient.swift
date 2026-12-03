@@ -61,13 +61,42 @@ final class ADBConnection: @unchecked Sendable {
     private var peerMaxData: Int = 4096
     private var nextLocalId: UInt32 = 1
     private var closed = false
+    private let stateLock = NSLock()
+    private var _isAlive = false
 
     let endpoint: LocalEndpoint
     private(set) var banner: ADBDeviceBanner = ADBDeviceBanner(payload: Data())
 
+    var isAlive: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _isAlive
+    }
+
+    private func setAlive(_ value: Bool) {
+        stateLock.lock()
+        _isAlive = value
+        stateLock.unlock()
+    }
+
     private init(endpoint: LocalEndpoint, connection: NWConnection) {
         self.endpoint = endpoint
         self.connection = connection
+    }
+
+    private static func makeTCPParameters(for host: String) -> NWParameters {
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        tcpOptions.enableKeepalive = true
+        tcpOptions.keepaliveIdle = 10
+        tcpOptions.keepaliveInterval = 5
+        tcpOptions.keepaliveCount = 3
+        let params = NWParameters(tls: nil, tcp: tcpOptions)
+        // Never route private LAN/hotspot IPv4 addresses over cellular (5G) when car Wi-Fi has no internet.
+        if !host.hasPrefix("127.") {
+            params.prohibitedInterfaceTypes = [.cellular]
+        }
+        return params
     }
 
     static func connect(
@@ -79,11 +108,14 @@ final class ADBConnection: @unchecked Sendable {
               let port = NWEndpoint.Port(rawValue: endpoint.port) else {
             throw ADBClientError.invalidEndpoint
         }
-        let nwConn = NWConnection(host: .ipv4(ipv4), port: port, using: .tcp)
+        let params = makeTCPParameters(for: endpoint.host)
+        let nwConn = NWConnection(host: .ipv4(ipv4), port: port, using: params)
         let session = ADBConnection(endpoint: endpoint, connection: nwConn)
         do {
             onStatus("正在建立 TCP 连接 \(endpoint.host):\(endpoint.port)…")
             try await session.waitUntilReady(timeout: 6)
+            session.setAlive(true)
+            session.installLifecycleMonitor()
             onStatus("TCP 已连上，正在发送 ADB CNXN 握手…")
             try await session.send(ADBMessage.connect())
 
@@ -132,11 +164,25 @@ final class ADBConnection: @unchecked Sendable {
     }
 
     func disconnect() {
+        setAlive(false)
         queue.async { [weak self] in
             guard let self, !self.closed else { return }
             self.closed = true
             self.connection.stateUpdateHandler = nil
             self.connection.cancel()
+        }
+    }
+
+    private func installLifecycleMonitor() {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.setAlive(false)
+            case .ready:
+                self?.setAlive(true)
+            default:
+                break
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 @MainActor
 final class AppSessionStore: ObservableObject {
@@ -202,12 +203,16 @@ final class AppSessionStore: ObservableObject {
         downloadProgress = 0
         downloadStatus = "正在获取 \(kind.title) 官方下载地址…"
         otaError = nil
+        UIApplication.shared.isIdleTimerDisabled = true
         appendLog("开始下载官方包：\(kind.title)")
 
         downloadTask = Task {
             defer {
                 downloadingKind = nil
                 downloadTask = nil
+                if !isInstalling {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
             }
             do {
                 let meta = try await OfficialOTAClient.fetchMetadata(for: kind)
@@ -424,46 +429,120 @@ final class AppSessionStore: ObservableObject {
         )
     }
 
+    private func ensureActiveConnection() async throws -> ADBConnection {
+        if let existing = activeConnection, existing.isAlive {
+            return existing
+        }
+        guard let endpoint else {
+            throw ADBClientError.invalidEndpoint
+        }
+        let activeIdentity: ADBKeyStore.Identity
+        if let existing = self.identity {
+            activeIdentity = existing
+        } else {
+            let created = try await Task.detached(priority: .userInitiated) {
+                try ADBKeyStore.loadOrCreateIdentity()
+            }.value
+            self.identity = created
+            self.keyFingerprint = created.colonFingerprint
+            self.keyPersisted = created.persistedInKeychain
+            activeIdentity = created
+        }
+        activeConnection?.disconnect()
+        activeConnection = nil
+        appendLog("检测到原有 ADB 连接已断开，正在自动重连 \(endpoint.host):\(endpoint.port)…")
+        let fresh = try await ADBConnection.connect(to: endpoint, identity: activeIdentity) { [weak self] status in
+            Task { @MainActor in
+                self?.installStatus = status
+                self?.appendLog(status)
+            }
+        }
+        self.activeConnection = fresh
+        return fresh
+    }
+
+    private func isRecoverableSocketError(_ error: Error) -> Bool {
+        if let adbError = error as? ADBClientError {
+            switch adbError {
+            case .disconnected, .streamClosed, .connectionTimedOut:
+                return true
+            default:
+                return false
+            }
+        }
+        let desc = error.localizedDescription.lowercased()
+        return desc.contains("not connected")
+            || desc.contains("broken pipe")
+            || desc.contains("reset by peer")
+            || desc.contains("nwerror")
+            || desc.contains("57")
+    }
+
     private func runInstall(
         fileURL: URL,
         displayName: String,
         targetUserId: Int?,
         configureLightboxMax: Bool
     ) {
-        guard let connection = activeConnection, !isInstalling else { return }
+        guard !isInstalling else { return }
+        guard activeConnection != nil || endpoint != nil else { return }
         isInstalling = true
         installProgress = 0
         installOutput = nil
+        UIApplication.shared.isIdleTimerDisabled = true
         let targetDesc = targetUserId.map { "user \($0)" } ?? "默认空间"
         installStatus = "准备向 \(targetDesc) 推送 \(displayName)…"
         appendLog("开始向 \(targetDesc) 安装：\(displayName)")
 
         Task {
-            defer { isInstalling = false }
+            defer {
+                isInstalling = false
+                if downloadingKind == nil {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+            }
             do {
-                let output = try await connection.pushAndInstallAPK(
-                    from: fileURL,
-                    targetUserId: targetUserId,
-                    configureLightboxMax: configureLightboxMax,
-                    onStatus: { [weak self] status in
-                        Task { @MainActor in
-                            self?.installStatus = status
-                            self?.appendLog(status)
+                var attempt = 0
+                var output = ""
+                while true {
+                    attempt += 1
+                    let connection = try await ensureActiveConnection()
+                    do {
+                        output = try await connection.pushAndInstallAPK(
+                            from: fileURL,
+                            targetUserId: targetUserId,
+                            configureLightboxMax: configureLightboxMax,
+                            onStatus: { [weak self] status in
+                                Task { @MainActor in
+                                    self?.installStatus = status
+                                    self?.appendLog(status)
+                                }
+                            },
+                            onProgress: { [weak self] sent, total in
+                                Task { @MainActor in
+                                    guard let self, total > 0 else { return }
+                                    self.installProgress = Double(sent) / Double(total)
+                                    self.installStatus = String(
+                                        format: "正在上传：%.1f%%（%@ / %@）",
+                                        self.installProgress * 100,
+                                        ByteCountFormatter.string(fromByteCount: sent, countStyle: .file),
+                                        ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                                    )
+                                }
+                            }
+                        )
+                        break
+                    } catch {
+                        if attempt == 1 && isRecoverableSocketError(error) {
+                            appendLog("连接中断（\(error.localizedDescription)），正在自动重连车机并重试上传…", isError: true)
+                            activeConnection?.disconnect()
+                            activeConnection = nil
+                            installProgress = 0
+                            continue
                         }
-                    },
-                    onProgress: { [weak self] sent, total in
-                        Task { @MainActor in
-                            guard let self, total > 0 else { return }
-                            self.installProgress = Double(sent) / Double(total)
-                            self.installStatus = String(
-                                format: "正在上传：%.1f%%（%@ / %@）",
-                                self.installProgress * 100,
-                                ByteCountFormatter.string(fromByteCount: sent, countStyle: .file),
-                                ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-                            )
-                        }
+                        throw error
                     }
-                )
+                }
                 self.installProgress = 1.0
                 self.installOutput = output.isEmpty ? "安装命令已返回（无输出）。" : output
                 let succeeded = output.localizedCaseInsensitiveContains("Success")

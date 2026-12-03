@@ -152,7 +152,11 @@ final class DeviceDiscovery: @unchecked Sendable {
             return false
         }
         return await withCheckedContinuation { continuation in
-            let conn = NWConnection(host: .ipv4(ipv4), port: nwPort, using: .tcp)
+            let params = NWParameters.tcp
+            if !host.hasPrefix("127.") {
+                params.prohibitedInterfaceTypes = [.cellular]
+            }
+            let conn = NWConnection(host: .ipv4(ipv4), port: nwPort, using: params)
             let probeQueue = DispatchQueue(label: "app.xuewan.scan.\(host)")
             var resumed = false
 
