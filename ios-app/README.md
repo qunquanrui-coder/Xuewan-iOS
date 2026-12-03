@@ -1,6 +1,6 @@
 # 车机连接 iOS 试用版
 
-这是以 LIGHTBOX 手机端测试为目标的独立 SwiftUI 应用。支持 iOS 16 及以上，当前版本为 0.1.0。
+这是以 LIGHTBOX 手机端测试为目标的独立 SwiftUI 应用。普通 iPhone 的最低系统版本为 iOS 16.0。构建使用 iOS 27.2 SDK，供 iPhone Duo 的内外屏动态布局使用。当前版本为 0.1.0。[Apple 的 iPhone Duo 适配说明](https://developer.apple.com/iphone-duo/prepare/)
 
 | 能力 | 试用方式 |
 | --- | --- |
@@ -12,7 +12,7 @@
 
 ## 在 Mac 上运行
 
-从仓库根目录用 Xcode 打开 `ios-app/LightboxTrial.xcodeproj`。选择 **LightboxTrial** 和一个 iOS 模拟器，点击运行。连接测试可使用本机已启动的 Android 测试模拟器的回环 ADB 端口。在 iPhone 上测试局域网时，需允许系统弹出的局域网访问权限。[Apple 局域网隐私说明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+从仓库根目录用 Xcode 27.2 打开 `ios-app/LightboxTrial.xcodeproj`。选择 **LightboxTrial** 和一个 iOS 模拟器，点击运行。连接测试可使用本机已启动的 Android 测试模拟器的回环 ADB 端口。在 iPhone 上测试局域网时，需允许系统弹出的局域网访问权限。[Apple 局域网隐私说明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 
 ```sh
 swift test --package-path ios-app/Core
@@ -22,4 +22,4 @@ xcodebuild -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
 
 ## GitHub 构建
 
-私有仓库的 **iOS Trial** 工作流由手动运行触发。该工作流运行 Swift 核心测试、编译模拟器与真机目标，再上传 `LightboxTrial-unsigned.ipa`。产物未经签名，使用 Xcode 或 SideStore 流程签名后才能安装。GitHub 的私有 macOS runner 从账户的 Actions 额度扣除，用完后可能计费。[GitHub Actions 用量说明](https://docs.github.com/en/actions/concepts/billing-and-usage)
+在私有仓库的 **Actions → iOS Trial → Run workflow** 手动触发。工作流运行 Swift 核心测试，在 iOS 27.2 的 iPhone Duo 和 iPhone 17 模拟器上安装并启动应用，然后构建 arm64 真机 IPA 并上传 SHA-256 校验文件。下载 `LightboxTrial-unsigned.ipa` 后可在 SideStore 中签名安装。两款模拟器的启动测试用于验证基础兼容性，Duo 折叠切换和车机功能需在对应设备上验证。私有 macOS runner 使用账户当月的 Actions 计算额度。[GitHub Actions 用量说明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)

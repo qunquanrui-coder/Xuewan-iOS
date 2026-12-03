@@ -8,34 +8,69 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Verify the Xcode and iOS SDK versions
+        run: |
+          xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
       - name: Test the Swift handshake codec
         run: swift test --package-path ios-app/Core
       - name: Build for the iOS Simulator
         run: |
-          xcodebuild -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
+          xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/simulator" CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/simulator" ONLY_ACTIVE_ARCH=YES build
+      - name: Launch on iPhone Duo and iPhone 17 simulators
+        run: |
+          app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          for model in 'iPhone Duo' 'iPhone 17'; do
+            echo "Testing $model (iOS 27.2)"
+            udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+
+          devices = json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", [])
+          device = next((device for device in devices if device["name"] == sys.argv[1]), None)
+          if device is None:
+              sys.exit(f"Missing iOS 27.2 simulator: {sys.argv[1]}")
+          print(device["udid"])
+          ' "$model")
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl launch "$udid" "$bundle_id"
+            xcrun simctl shutdown "$udid"
+          done
       - name: Build an unsigned device IPA
         run: |
-          xcodebuild -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
+          xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
           app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/LightboxTrial.app"
           /usr/bin/plutil -lint "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$app/Info.plist")" = 16.0
           xcrun lipo -verify_arch arm64 "$app/LightboxTrial"
+          xcrun vtool -show-build "$app/LightboxTrial"
           mkdir -p "$RUNNER_TEMP/package/Payload"
           /usr/bin/ditto "$app" "$RUNNER_TEMP/package/Payload/LightboxTrial.app"
           /usr/bin/ditto -c -k --keepParent "$RUNNER_TEMP/package/Payload" "$RUNNER_TEMP/LightboxTrial-unsigned.ipa"
           /usr/bin/unzip -tq "$RUNNER_TEMP/LightboxTrial-unsigned.ipa"
+          cd "$RUNNER_TEMP"
+          /usr/bin/shasum -a 256 LightboxTrial-unsigned.ipa > LightboxTrial-unsigned.ipa.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: LightboxTrial-unsigned
-          path: ${{ runner.temp }}/LightboxTrial-unsigned.ipa
+          path: |
+            ${{ runner.temp }}/LightboxTrial-unsigned.ipa
+            ${{ runner.temp }}/LightboxTrial-unsigned.ipa.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
