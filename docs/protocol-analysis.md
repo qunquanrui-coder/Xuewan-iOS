@@ -22,6 +22,12 @@
 
 车机弹出的调试确认与 AOSP 文档描述的传统 ADB 授权现象一致，因此 **ADB 是候选协议**。学玩市场明确把本机 ADB 要求写在其单独发布的旧版车机安装助手上。针对当前手机端仍缺少可验证的握手或安装调用证据，无法由旧版助手的说明确认当前手机端使用 ADB、HTTP、WebSocket 或私有传输。[学玩车机安装助手条目](https://app.xuewan.uk/app/24) · [AOSP ADB Wi-Fi 架构](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/adb_wifi.md)
 
+## 领克 900 2.5.0.0
+
+车主提供的「车辆软件版本」截图显示当前版本为 `900 2.5.0.0`。该车的升级说明在「应用生态」下列出了「无界应用」。学玩发布方将 2.5 系列列为适用安卓手机流程的版本，未提供 2.5.0.0 的独立认证或协议说明。[学玩手机端指南](https://app.xuewan.uk/docs/lightbox-help.html?v=78#mobile-client)
+
+Flyme Auto 将「无界应用」描述为车机浏览器的应用下载能力，功能以具体车型实车为准。已查阅的 Flyme Auto 和领克资料未说明领克 900 2.5.0.0 是否提供车主可授权的手机端 APK 上传或安装接口。车机端使用说明可进一步确认「无界应用」支持的来源与安装范围。[Flyme Auto 2 官方说明](https://www.flymeauto.com/) · [领克 900 车型说明](https://www.lynkco.com.cn/cars/900)
+
 ## 实车条件
 
 学玩市场将站内 APK 的用途限定为虚拟机或模拟器，其旧版说明还描述了借用白名单包名的情况。该说明适用于发布方描述的旧流程，本次静态检查无法判定新版手机流程是否沿用相同机制。领克 900 的产品页列有手机互联能力，当前查阅的公开资料还不足以确认这个车型的固件向第三方客户端开放 APK 安装。车机端是否弹出调试确认，与应用是否符合安装策略，需要分别取得证据。[学玩市场使用说明](https://app.xuewan.uk/#help) · [领克 900 产品页](https://www.lynkco.com.cn/cars/900)
