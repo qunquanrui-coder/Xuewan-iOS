@@ -23,6 +23,7 @@ struct ToolsView: View {
             }
             .navigationTitle("扫码与工具")
             .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item], onCompletion: inspectAPK)
+            .task { store.ensureIdentityLoaded() }
             .task(id: qrPhoto) { await readQR(qrPhoto) }
             .sheet(isPresented: $showingCameraScanner) {
                 QRScannerSheet { scannedText in

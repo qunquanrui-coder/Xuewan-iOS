@@ -43,10 +43,11 @@ final class AppSessionStore: ObservableObject {
 
     @Published var lastQRPayload: QRPayload?
     @Published var logs: [LogEntry] = []
-    @Published var keyFingerprint: String = "正在初始化…"
+    @Published var keyFingerprint: String = "首次连接车机或查看本页时自动生成"
     @Published var keyPersisted = false
 
     private var identity: ADBKeyStore.Identity?
+    private var loadingIdentity = false
     private var activeConnection: ADBConnection?
     private var scanTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
@@ -62,7 +63,6 @@ final class AppSessionStore: ObservableObject {
         self.host = UserDefaults.standard.string(forKey: "last_adb_host") ?? ""
         self.port = UserDefaults.standard.string(forKey: "last_adb_port") ?? "5555"
         self.localWiFiIP = DeviceDiscovery.currentWiFiIPv4()
-        loadIdentityAsync()
     }
 
     var endpoint: LocalEndpoint? {
@@ -92,8 +92,17 @@ final class AppSessionStore: ObservableObject {
         logs.map { "[\($0.timestamp)] \($0.isError ? "ERROR " : "")\($0.message)" }.joined(separator: "\n")
     }
 
+    func ensureIdentityLoaded() {
+        guard identity == nil, !loadingIdentity else { return }
+        loadIdentityAsync()
+    }
+
     func loadIdentityAsync() {
+        guard !loadingIdentity else { return }
+        loadingIdentity = true
+        keyFingerprint = "正在生成或读取 RSA-2048 密钥…"
         Task {
+            defer { loadingIdentity = false }
             do {
                 let loaded = try await Task.detached(priority: .utility) {
                     try ADBKeyStore.loadOrCreateIdentity()
@@ -107,10 +116,6 @@ final class AppSessionStore: ObservableObject {
                 appendLog(error.localizedDescription, isError: true)
             }
         }
-    }
-
-    func loadIdentity() {
-        loadIdentityAsync()
     }
 
     func resetIdentity() {

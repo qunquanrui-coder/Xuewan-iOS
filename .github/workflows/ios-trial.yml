@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   build:
     runs-on: xcode-27
@@ -65,26 +69,53 @@ jobs:
           app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app"
           bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl list devices available
-          for model in 'iPhone Duo' 'iPhone 17'; do
-            read -r udid runtime < <(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          python3 - "$app" "$bundle_id" <<'PY'
+          import json, subprocess, sys
 
-          devices_by_runtime = json.load(sys.stdin)["devices"]
-          for runtime in sorted(devices_by_runtime, reverse=True):
-              if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-"):
-                  continue
-              for device in devices_by_runtime[runtime]:
-                  if device["name"] == sys.argv[1] and device["isAvailable"]:
-                      print(device["udid"], runtime.rsplit(".", 1)[-1])
-                      sys.exit(0)
-          sys.exit(f"Missing iOS 27 simulator: {sys.argv[1]}")
-          ' "$model")
-            echo "Testing $model on $runtime"
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl install "$udid" "$app"
-            xcrun simctl launch "$udid" "$bundle_id"
-            xcrun simctl shutdown "$udid"
-          done
+          app, bundle_id = sys.argv[1], sys.argv[2]
+
+          def run_step(label, cmd, timeout_sec, allow_fail=False):
+              print(f"==> {label}: {' '.join(cmd)}", flush=True)
+              try:
+                  res = subprocess.run(cmd, timeout=timeout_sec, check=False)
+              except subprocess.TimeoutExpired:
+                  msg = f"{label} timed out after {timeout_sec}s"
+                  print(f"::error::{msg}", flush=True)
+                  if not allow_fail:
+                      sys.exit(1)
+                  return
+              if res.returncode != 0 and not allow_fail:
+                  msg = f"{label} failed with exit code {res.returncode}"
+                  print(f"::error::{msg}", flush=True)
+                  sys.exit(res.returncode)
+
+          devices_by_runtime = json.loads(
+              subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"])
+          )["devices"]
+
+          for model in ["iPhone Duo", "iPhone 17"]:
+              udid = runtime_name = None
+              for runtime in sorted(devices_by_runtime, reverse=True):
+                  if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-"):
+                      continue
+                  for device in devices_by_runtime[runtime]:
+                      if device["name"] == model and device["isAvailable"]:
+                          udid = device["udid"]
+                          runtime_name = runtime.rsplit(".", 1)[-1]
+                          break
+                  if udid:
+                      break
+              if not udid:
+                  print(f"::error::Missing iOS 27 simulator: {model}", flush=True)
+                  sys.exit(1)
+
+              print(f"Testing {model} ({udid}) on {runtime_name}", flush=True)
+              run_step(f"{model} bootstatus", ["xcrun", "simctl", "bootstatus", udid, "-b"], 180)
+              run_step(f"{model} install", ["xcrun", "simctl", "install", udid, app], 120)
+              run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90)
+              run_step(f"{model} terminate", ["xcrun", "simctl", "terminate", udid, bundle_id], 30, allow_fail=True)
+              run_step(f"{model} shutdown", ["xcrun", "simctl", "shutdown", udid], 60, allow_fail=True)
+          PY
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
