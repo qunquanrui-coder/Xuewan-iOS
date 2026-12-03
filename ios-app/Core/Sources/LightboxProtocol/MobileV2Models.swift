@@ -623,6 +623,14 @@ public enum RemoteViewCodec {
         ])
     }
 
+    public static func reofferMessage(session: String, sdp: String) -> String? {
+        ControlProtocolCodec.encodeJSON([
+            "t": "reoffer",
+            "session": session,
+            "sdp": sdp
+        ])
+    }
+
     public static func iceCandidateMessage(session: String, candidate: String, sdpMid: String?, sdpMLineIndex: Int32) -> String? {
         ControlProtocolCodec.encodeJSON([
             "t": "ice",

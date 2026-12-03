@@ -1,0 +1,392 @@
+import PhotosUI
+import SwiftUI
+import UIKit
+
+struct LightStudioView: View {
+    @ObservedObject var store: AppSessionStore
+
+    @State private var workName = "星河领克"
+    @State private var workKind: LightStudioWorkKind = .staticImage
+    @State private var duration: Double = 5.0
+    @State private var editingSide = 0 // 0=前灯, 1=后灯
+    @State private var frontConfig = LightStudioSideConfig(mode: .text, text: "LYNK & CO 900", colorPresetId: "cyan", motion: .still)
+    @State private var rearConfig = LightStudioSideConfig(mode: .text, text: "LIGHTBOX", colorPresetId: "red", motion: .still)
+
+    @State private var frontPhotoItem: PhotosPickerItem?
+    @State private var rearPhotoItem: PhotosPickerItem?
+
+    @State private var isPlayingPreview = false
+    @State private var previewProgress: Double = 0.0
+
+    @State private var isExporting = false
+    @State private var exportProgress: Double = 0.0
+    @State private var exportStatus: String?
+    @State private var exportIsError = false
+    @State private var readyZipData: Data?
+    @State private var readySingleSide = false
+
+    @State private var showQRScanner = false
+    @State private var isTransferring = false
+
+    private let previewTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Form {
+            previewSection
+            metadataSection
+            sideEditorSection
+            exportAndSendSection
+        }
+        .navigationTitle("灯语创作工作室")
+        .onReceive(previewTimer) { _ in
+            guard isPlayingPreview else { return }
+            let step = 0.08 / max(1.0, workKind == .staticImage ? 2.5 : duration)
+            previewProgress = (previewProgress + step).truncatingRemainder(dividingBy: 1.0)
+        }
+        .onChange(of: frontPhotoItem) { newItem in
+            loadPhoto(newItem, isRear: false)
+        }
+        .onChange(of: rearPhotoItem) { newItem in
+            loadPhoto(newItem, isRear: true)
+        }
+        .onChange(of: workKind) { newKind in
+            if newKind == .staticImage {
+                isPlayingPreview = false
+            }
+        }
+        .onDisappear {
+            isPlayingPreview = false
+        }
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheet { code in
+                handleCarReceiveQR(code)
+            }
+        }
+    }
+
+    // MARK: - Live Pixel Matrix Preview
+
+    private var previewSection: some View {
+        let p = workKind == .staticImage ? 0.0 : previewProgress
+        let frontImg = LightStudioRenderer.renderFrame(
+            config: frontConfig,
+            width: LightStudioCanvasSpec.frontWidth,
+            height: LightStudioCanvasSpec.frontHeight,
+            progress: p
+        )
+        let rearImg = LightStudioRenderer.renderFrame(
+            config: rearConfig,
+            width: LightStudioCanvasSpec.rearWidth,
+            height: LightStudioCanvasSpec.rearHeight,
+            progress: p
+        )
+
+        return Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("前灯实际像素预览（\(LightStudioCanvasSpec.frontWidth)×\(LightStudioCanvasSpec.frontHeight)）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if workKind == .dynamicVideo {
+                        Button {
+                            isPlayingPreview.toggle()
+                        } label: {
+                            Label(isPlayingPreview ? "暂停" : "动效预览", systemImage: isPlayingPreview ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                Image(uiImage: frontImg)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .padding(6)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+
+                Text("后灯实际像素预览（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)，左右各 123×8）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Image(uiImage: rearImg)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .padding(6)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("领克 900 前后交互灯珠画布")
+        }
+    }
+
+    // MARK: - Work Metadata
+
+    private var metadataSection: some View {
+        Section("作品属性") {
+            TextField("作品名称（1~20 字）", text: $workName)
+                .autocorrectionDisabled()
+
+            Picker("作品类型", selection: $workKind) {
+                ForEach(LightStudioWorkKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if workKind == .dynamicVideo {
+                Picker("动态时长", selection: $duration) {
+                    ForEach(LightStudioCanvasSpec.supportedDurations, id: \.self) { sec in
+                        Text("\(sec == 2.5 ? "2.5" : String(Int(sec))) 秒").tag(sec)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+    }
+
+    // MARK: - Front / Rear Side Editor
+
+    private var sideEditorSection: some View {
+        let isRear = (editingSide == 1)
+        let sideBinding = isRear ? $rearConfig : $frontConfig
+
+        return Section("编辑前灯 / 后灯内容") {
+            Picker("当前编辑侧", selection: $editingSide) {
+                Text("前灯（\(LightStudioCanvasSpec.frontWidth)×\(LightStudioCanvasSpec.frontHeight)）").tag(0)
+                Text("后灯（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)）").tag(1)
+            }
+            .pickerStyle(.segmented)
+
+            Picker("内容来源", selection: sideBinding.mode) {
+                ForEach(LightStudioSideMode.allCases) { m in
+                    Text(m.title).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if sideBinding.wrappedValue.mode == .text {
+                TextField("输入灯语文字", text: sideBinding.text)
+                    .autocorrectionDisabled()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("灯珠颜色")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(LightStudioColorPreset.all) { preset in
+                                let selected = sideBinding.wrappedValue.colorPresetId == preset.id
+                                Button {
+                                    sideBinding.colorPresetId.wrappedValue = preset.id
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(Color(preset.uiColor))
+                                            .frame(width: 12, height: 12)
+                                        Text(preset.name)
+                                            .font(.caption)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? Color.teal.opacity(0.20) : Color.secondary.opacity(0.12), in: Capsule())
+                                    .overlay(
+                                        Capsule().stroke(selected ? Color.teal : Color.clear, lineWidth: 1.5)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            } else if sideBinding.wrappedValue.mode == .image {
+                if isRear {
+                    PhotosPicker(selection: $rearPhotoItem, matching: .images) {
+                        Label(rearConfig.image == nil ? "从相册选择后灯图片" : "更换后灯图片", systemImage: "photo")
+                    }
+                } else {
+                    PhotosPicker(selection: $frontPhotoItem, matching: .images) {
+                        Label(frontConfig.image == nil ? "从相册选择前灯图片" : "更换前灯图片", systemImage: "photo")
+                    }
+                }
+
+                HStack {
+                    Text("画面缩放")
+                        .font(.caption)
+                    Slider(value: sideBinding.imageScale, in: 0.6...2.2)
+                }
+            } else {
+                Text("当前侧已关闭（将导出为单侧作品，需车机支持单侧关闭模式）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if workKind == .dynamicVideo && sideBinding.wrappedValue.mode != .off {
+                Picker("动态效果", selection: sideBinding.motion) {
+                    ForEach(LightStudioMotion.allCases) { m in
+                        Text(m.title).tag(m)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Export & Send to Car
+
+    private var exportAndSendSection: some View {
+        Section {
+            if isExporting {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: exportProgress)
+                    Text(exportStatus ?? "正在导出…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Button {
+                    generateWorkPackage()
+                } label: {
+                    Label("1. 生成前后整套灯语包（edited-light.zip）", systemImage: "wand.and.stars")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.teal)
+                .disabled(isTransferring)
+            }
+
+            if let zip = readyZipData {
+                Button {
+                    showQRScanner = true
+                } label: {
+                    HStack {
+                        if isTransferring {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "qrcode.viewfinder")
+                        }
+                        Text(isTransferring ? "正在发送到车机…" : "2. 扫码发送到车机（\(ByteCountFormatter.string(fromByteCount: Int64(zip.count), countStyle: .file))）")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.indigo)
+                .disabled(isTransferring || isExporting)
+            }
+
+            if let status = exportStatus, !isExporting {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(exportIsError ? Color.red : Color.teal)
+            }
+        } header: {
+            Text("导出与发送到车机")
+        } footer: {
+            Text("请连接车机热点后，在车机 LIGHTBOX MAX → 灯语创作中打开「接收手机剪辑」二维码，再点击上方扫码发送；动态/静态使用权限仍由车机端校验。")
+        }
+    }
+
+    // MARK: - Actions
+
+    private func loadPhoto(_ item: PhotosPickerItem?, isRear: Bool) {
+        guard let item else { return }
+        Task {
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let img = UIImage(data: data) {
+                await MainActor.run {
+                    if isRear {
+                        rearConfig.image = img
+                    } else {
+                        frontConfig.image = img
+                    }
+                }
+            }
+        }
+    }
+
+    private func generateWorkPackage() {
+        guard !isExporting else { return }
+        isExporting = true
+        exportProgress = 0
+        exportIsError = false
+        exportStatus = "正在生成前后整套作品…"
+        readyZipData = nil
+
+        let name = workName
+        let kind = workKind
+        let dur = duration
+        let f = frontConfig
+        let r = rearConfig
+
+        Task {
+            defer { isExporting = false }
+            do {
+                let result = try await LightStudioRenderer.exportPackage(
+                    name: name,
+                    kind: kind,
+                    duration: dur,
+                    front: f,
+                    rear: r
+                ) { progress, msg in
+                    Task { @MainActor in
+                        self.exportProgress = progress
+                        self.exportStatus = msg
+                    }
+                }
+                readyZipData = result.zipData
+                readySingleSide = result.singleSide
+                exportIsError = false
+                exportStatus = "整套作品包已生成，连接车机热点后点击「扫码发送到车机」。"
+                store.appendLog("灯语创作打包完成：「\(name)」（\(kind.title)，\(result.zipData.count) 字节）")
+            } catch {
+                exportIsError = true
+                exportStatus = error.localizedDescription
+                store.appendLog("灯语创作导出失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    private func handleCarReceiveQR(_ rawCode: String) {
+        guard let zipData = readyZipData else { return }
+        guard let endpoint = LightStudioReceiveEndpoint.parse(qrString: rawCode) else {
+            exportIsError = true
+            exportStatus = LightStudioExportError.invalidQR.localizedDescription
+            store.appendLog("灯语发送扫码失败：不是有效的车机「接收手机剪辑」二维码。", isError: true)
+            return
+        }
+
+        isTransferring = true
+        exportIsError = false
+        exportStatus = "已识别车机接收端 \(endpoint.host):\(endpoint.port)，正在校验…"
+        let kind = workKind
+        let singleSide = readySingleSide
+
+        Task {
+            defer { isTransferring = false }
+            do {
+                let msg = try await LightStudioTransferClient.shared.sendToCar(
+                    endpoint: endpoint,
+                    zipData: zipData,
+                    kind: kind,
+                    singleSide: singleSide
+                ) { stepText in
+                    Task { @MainActor in
+                        self.exportStatus = stepText
+                    }
+                }
+                exportIsError = false
+                exportStatus = msg
+                store.appendLog("灯语创作发送成功：\(msg)")
+            } catch {
+                exportIsError = true
+                exportStatus = error.localizedDescription
+                store.appendLog("灯语创作发送失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+}

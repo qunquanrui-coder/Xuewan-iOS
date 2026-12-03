@@ -9,6 +9,7 @@ struct RemoteHubView: View {
                 Picker("远程功能", selection: $store.remoteHubTab) {
                     Text("远程灯语").tag(0)
                     Text("远程查看").tag(1)
+                    Text("灯语创作").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
@@ -17,8 +18,10 @@ struct RemoteHubView: View {
 
                 if store.remoteHubTab == 0 {
                     LightShowView(store: store, control: store.vehicleControl)
-                } else {
+                } else if store.remoteHubTab == 1 {
                     RemoteViewScreen(store: store, remote: store.remoteView)
+                } else {
+                    LightStudioView(store: store)
                 }
             }
             .navigationTitle("灯语与远程")

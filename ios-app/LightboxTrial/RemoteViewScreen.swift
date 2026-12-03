@@ -89,6 +89,42 @@ struct RemoteViewScreen: View {
                             .buttonStyle(.bordered)
                         }
                     }
+
+                    if remote.phase == .streaming {
+                        HStack(spacing: 10) {
+                            Button {
+                                if remote.isTalking {
+                                    remote.stopTalkback()
+                                } else {
+                                    remote.startTalkback()
+                                }
+                            } label: {
+                                Label(
+                                    remote.isTalking ? "结束喊话（\(remote.talkSecondsRemaining)s）" : "开始远程喊话",
+                                    systemImage: remote.isTalking ? "mic.fill" : "mic"
+                                )
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(remote.isTalking ? .orange : .indigo)
+
+                            Button {
+                                remote.toggleRemoteAudio()
+                            } label: {
+                                Label(
+                                    remote.remoteAudioEnabled ? "车内音" : "已静音",
+                                    systemImage: remote.remoteAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        if let talkStatus = remote.talkStatus {
+                            Text(talkStatus)
+                                .font(.caption)
+                                .foregroundStyle(remote.isTalking ? Color.orange : Color.secondary)
+                        }
+                    }
                 }
 
                 if !remote.cameras.isEmpty {

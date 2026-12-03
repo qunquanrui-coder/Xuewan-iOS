@@ -89,6 +89,15 @@ final class AppSessionStore: ObservableObject {
     @Published var carMaintenanceNote: String?
     @Published var isRefreshingCarApps = false
 
+    // Phase 3: Community Announcements & Pedestrian Dwell Alert state
+    @Published var announcements: [CommunityAnnouncement] = []
+    @Published var isLoadingAnnouncements = false
+    @Published var announcementsError: String?
+    @Published var pedestrianAlert: PedestrianAlertState?
+    @Published var isLoadingPedestrianAlert = false
+    @Published var pedestrianAlertMessage: String?
+    @Published var pedestrianAlertIsError = false
+
     let vehicleControl = VehicleControlClient()
     let remoteView = RemoteViewClient()
 
@@ -966,6 +975,109 @@ final class AppSessionStore: ObservableObject {
             } catch {
                 self.carMaintenanceNote = "卸载失败：\(error.localizedDescription)"
                 self.appendLog("卸载 \(app.packageName) 失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    // MARK: - Phase 3: Community Announcements & Pedestrian Alert
+
+    func refreshAnnouncements() {
+        guard !isLoadingAnnouncements else { return }
+        isLoadingAnnouncements = true
+        announcementsError = nil
+
+        Task {
+            defer { isLoadingAnnouncements = false }
+            do {
+                let items = try await MobileAPIClient.shared.fetchOfficialAnnouncements()
+                self.announcements = items
+                self.appendLog("已同步官方公告：共 \(items.count) 条。")
+            } catch {
+                self.announcementsError = error.localizedDescription
+                self.appendLog("获取官方公告失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func refreshPedestrianAlert() {
+        guard let vehicle = boundVehicle, !isLoadingPedestrianAlert else { return }
+        isLoadingPedestrianAlert = true
+        pedestrianAlertIsError = false
+        pedestrianAlertMessage = nil
+
+        Task {
+            defer { isLoadingPedestrianAlert = false }
+            do {
+                let state = try await MobileAPIClient.shared.fetchPedestrianAlert(bindingId: vehicle.bindingId)
+                self.pedestrianAlert = state
+                self.pedestrianAlertMessage = state.allowed ? "已同步行人停留预警配置（修订 #\(state.revision)）。" : (state.statusSummary ?? "当前车辆暂未开放该内测能力。")
+                self.appendLog("行人停留预警同步成功：allowed=\(state.allowed), enabled=\(state.enabled)")
+            } catch {
+                self.pedestrianAlertIsError = true
+                self.pedestrianAlertMessage = "读取失败：\(error.localizedDescription)"
+                self.appendLog("读取行人停留预警失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func savePedestrianAlert() {
+        guard let vehicle = boundVehicle, let state = pedestrianAlert, !isLoadingPedestrianAlert else { return }
+        isLoadingPedestrianAlert = true
+        pedestrianAlertIsError = false
+        let payload = state.buildSavePayload()
+
+        Task {
+            defer { isLoadingPedestrianAlert = false }
+            do {
+                let updated = try await MobileAPIClient.shared.updatePedestrianAlert(bindingId: vehicle.bindingId, payload: payload)
+                self.pedestrianAlert = updated
+                self.pedestrianAlertMessage = "行人停留预警设置已保存（修订 #\(updated.revision)）。"
+                self.appendLog("行人停留预警已保存：enabled=\(updated.enabled)")
+            } catch {
+                self.pedestrianAlertIsError = true
+                self.pedestrianAlertMessage = "保存失败：\(error.localizedDescription)"
+                self.appendLog("保存行人停留预警失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func pausePedestrianAlert(minutes: Int) {
+        guard let vehicle = boundVehicle, let state = pedestrianAlert, !isLoadingPedestrianAlert else { return }
+        isLoadingPedestrianAlert = true
+        pedestrianAlertIsError = false
+        let payload = state.buildPausePayload(minutes: minutes)
+
+        Task {
+            defer { isLoadingPedestrianAlert = false }
+            do {
+                let updated = try await MobileAPIClient.shared.updatePedestrianAlert(bindingId: vehicle.bindingId, payload: payload)
+                self.pedestrianAlert = updated
+                self.pedestrianAlertMessage = minutes > 0 ? "已暂停行人停留提醒 \(minutes) 分钟。" : "已恢复行人停留提醒。"
+                self.appendLog(self.pedestrianAlertMessage ?? "")
+            } catch {
+                self.pedestrianAlertIsError = true
+                self.pedestrianAlertMessage = "操作失败：\(error.localizedDescription)"
+                self.appendLog("行人预警暂停/恢复失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func ackPedestrianIncident() {
+        guard let vehicle = boundVehicle, let state = pedestrianAlert, let payload = state.buildAckPayload(), !isLoadingPedestrianAlert else { return }
+        isLoadingPedestrianAlert = true
+        pedestrianAlertIsError = false
+
+        Task {
+            defer { isLoadingPedestrianAlert = false }
+            do {
+                let updated = try await MobileAPIClient.shared.updatePedestrianAlert(bindingId: vehicle.bindingId, payload: payload)
+                self.pedestrianAlert = updated
+                self.pedestrianAlertMessage = "已确认并忽略当前停留事件。"
+                self.appendLog("已确认行人停留事件。")
+            } catch {
+                self.pedestrianAlertIsError = true
+                self.pedestrianAlertMessage = "确认失败：\(error.localizedDescription)"
+                self.appendLog("确认行人停留事件失败：\(error.localizedDescription)", isError: true)
             }
         }
     }

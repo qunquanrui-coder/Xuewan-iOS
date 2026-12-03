@@ -52,13 +52,31 @@ struct DashboardView: View {
                             }
 
                             QuickActionCard(
-                                title: "远程查看",
-                                subtitle: store.boundVehicle == nil ? "绑定车辆后可用" : "WebRTC 实时视角",
+                                title: "远程查看 / 喊话",
+                                subtitle: store.boundVehicle == nil ? "绑定车辆后可用" : "WebRTC 实时视角与喊话",
                                 systemImage: "video.fill",
                                 accent: .orange
                             ) {
                                 store.remoteHubTab = 1
                                 onNavigate(.remote)
+                            }
+
+                            QuickActionCard(
+                                title: "灯语创作工作室",
+                                subtitle: "246×8 / 364×28 像素与动效",
+                                systemImage: "wand.and.stars",
+                                accent: .pink
+                            ) {
+                                onNavigate(.lightStudio)
+                            }
+
+                            QuickActionCard(
+                                title: "公告与车机服务",
+                                subtitle: "官方公告、行人预警与反馈",
+                                systemImage: "megaphone.fill",
+                                accent: .mint
+                            ) {
+                                onNavigate(.community)
                             }
 
                             QuickActionCard(

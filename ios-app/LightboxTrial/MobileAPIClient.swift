@@ -218,6 +218,122 @@ actor MobileAPIClient {
         return (ticket, account.accessToken)
     }
 
+    // MARK: - Community Announcements, Pedestrian Alert & Feedback
+
+    func fetchOfficialAnnouncements() async throws -> [CommunityAnnouncement] {
+        let account = try await ensureValidSession()
+        let raw = try await requestJSON(
+            method: "GET",
+            path: "/community/announcements?limit=50&include_renewals=true",
+            body: nil,
+            bearerToken: account.accessToken
+        )
+        guard let dict = raw as? [String: Any] else {
+            return []
+        }
+        return CommunityAnnouncement.parseList(from: dict)
+    }
+
+    func fetchPedestrianAlert(bindingId: String) async throws -> PedestrianAlertState {
+        let account = try await ensureValidSession()
+        let encodedId = encodePathSegment(bindingId)
+        let raw = try await requestJSON(
+            method: "GET",
+            path: "/vehicles/\(encodedId)/pedestrian-alert",
+            body: nil,
+            bearerToken: account.accessToken
+        )
+        guard let dict = raw as? [String: Any] else {
+            throw MobileAPIError(httpStatus: 200, code: "INVALID_RESPONSE", serverMessage: "行人预警配置格式无效")
+        }
+        return PedestrianAlertState.parse(from: dict)
+    }
+
+    func updatePedestrianAlert(bindingId: String, payload: [String: Any]) async throws -> PedestrianAlertState {
+        let account = try await ensureValidSession()
+        let encodedId = encodePathSegment(bindingId)
+        let raw = try await requestJSON(
+            method: "POST",
+            path: "/vehicles/\(encodedId)/pedestrian-alert",
+            body: payload,
+            bearerToken: account.accessToken
+        )
+        guard let dict = raw as? [String: Any] else {
+            throw MobileAPIError(httpStatus: 200, code: "INVALID_RESPONSE", serverMessage: "行人预警保存返回格式无效")
+        }
+        return PedestrianAlertState.parse(from: dict)
+    }
+
+    func submitFeedback(
+        bindingId: String,
+        module: FeedbackModule,
+        description: String,
+        jpegImages: [Data]
+    ) async throws -> Int64 {
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MobileAPIError(httpStatus: 400, code: "EMPTY", serverMessage: "请填写问题描述或建议内容")
+        }
+        guard jpegImages.count <= 3 else {
+            throw MobileAPIError(httpStatus: 400, code: "TOO_MANY_IMAGES", serverMessage: "最多添加 3 张图片")
+        }
+
+        let account = try await ensureValidSession()
+        let encodedId = encodePathSegment(bindingId)
+        var imageIds: [String] = []
+
+        for imageData in jpegImages {
+            let digest = SHA256.hash(data: imageData)
+            let shaHex = digest.map { String(format: "%02x", $0) }.joined()
+            let prepRaw = try await requestJSON(
+                method: "POST",
+                path: "/vehicles/\(encodedId)/feedback/images/prepare",
+                body: [
+                    "content_type": "image/jpeg",
+                    "file_size": imageData.count,
+                    "sha256": shaHex
+                ],
+                bearerToken: account.accessToken
+            )
+            guard let prep = prepRaw as? [String: Any],
+                  let uploadURLStr = prep["upload_url"] as? String,
+                  let uploadURL = URL(string: uploadURLStr),
+                  let imageId = prep["image_id"] as? String
+            else {
+                throw MobileAPIError(httpStatus: 200, code: "INVALID_PREPARE", serverMessage: "图片上传地址无效")
+            }
+
+            var putReq = URLRequest(url: uploadURL)
+            putReq.httpMethod = "PUT"
+            putReq.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            putReq.httpBody = imageData
+
+            let (_, putResp) = try await session.data(for: putReq)
+            let putStatus = (putResp as? HTTPURLResponse)?.statusCode ?? -1
+            guard (200..<300).contains(putStatus) else {
+                throw MobileAPIError(httpStatus: putStatus, code: "UPLOAD_FAILED", serverMessage: "图片上传失败（HTTP \(putStatus)）")
+            }
+            imageIds.append(imageId)
+        }
+
+        let submitRaw = try await requestJSON(
+            method: "POST",
+            path: "/vehicles/\(encodedId)/feedback",
+            body: [
+                "module": module.rawValue,
+                "description": trimmed,
+                "image_ids": imageIds
+            ],
+            bearerToken: account.accessToken
+        )
+        guard let submitDict = submitRaw as? [String: Any],
+              let feedbackId = (submitDict["id"] as? NSNumber)?.int64Value
+        else {
+            throw MobileAPIError(httpStatus: 200, code: "INVALID_RESPONSE", serverMessage: "反馈提交回执格式无效")
+        }
+        return feedbackId
+    }
+
     private func authenticateDevice() async throws -> MobileAccountSession {
         let identity = MobileSecureKeychain.shared.loadOrCreateIdentity()
         let rawDeviceName = await MainActor.run { UIDevice.current.name }

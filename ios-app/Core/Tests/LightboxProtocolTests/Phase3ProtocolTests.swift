@@ -1,0 +1,111 @@
+import XCTest
+@testable import LightboxProtocol
+
+final class Phase3ProtocolTests: XCTestCase {
+    func testCommunityAnnouncementsParsingAndFiltering() {
+        let data: [String: Any] = [
+            "messages": [
+                ["id": 10, "text": "官方公告一", "created_at": 1796300000, "official": true],
+                ["id": 11, "text": "非官方消息", "created_at": 1796300500, "official": false],
+                ["id": 12, "text": "官方公告二", "created_at": 1796301000, "official": true],
+                ["id": 12, "text": "重复 ID", "created_at": 1796301000, "official": true]
+            ]
+        ]
+        let list = CommunityAnnouncement.parseList(from: data)
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list[0].id, 12)
+        XCTAssertEqual(list[1].id, 10)
+    }
+
+    func testPedestrianAlertStateParseAndPayloads() {
+        let raw: [String: Any] = [
+            "allowed": true,
+            "incident_id": "inc_789",
+            "config": [
+                "revision": 7,
+                "enabled": true,
+                "police_only": false,
+                "locked_only": true,
+                "dwell_sec": 12,
+                "cooldown_sec": 120
+            ]
+        ]
+        var state = PedestrianAlertState.parse(from: raw)
+        XCTAssertTrue(state.allowed)
+        XCTAssertEqual(state.revision, 7)
+        XCTAssertTrue(state.enabled)
+        XCTAssertFalse(state.policeOnly)
+        XCTAssertTrue(state.lockedOnly)
+        XCTAssertEqual(state.numericFields.count, 2)
+
+        state.enabled = false
+        let save = state.buildSavePayload()
+        XCTAssertEqual(save["operation"] as? String, "save")
+        XCTAssertEqual(save["revision"] as? Int, 7)
+        XCTAssertEqual(save["enabled"] as? Bool, false)
+        XCTAssertEqual(save["dwell_sec"] as? Int, 12)
+
+        let ack = state.buildAckPayload()
+        XCTAssertEqual(ack?["operation"] as? String, "ack")
+        XCTAssertEqual(ack?["incident"] as? String, "inc_789")
+    }
+
+    func testLightStudioReceiveQRParser() {
+        let token = "0123456789abcdef0123456789abcdef"
+        let qr = "http://192.168.43.1:18888/?kind=video-light-pair&v=1&token=\(token)&static=1&single_side=1"
+        let ep = LightStudioReceiveEndpoint.parse(qrString: qr)
+        XCTAssertNotNil(ep)
+        XCTAssertEqual(ep?.host, "192.168.43.1")
+        XCTAssertEqual(ep?.port, 18888)
+        XCTAssertEqual(ep?.token, token)
+        XCTAssertEqual(ep?.supportsStatic, true)
+        XCTAssertEqual(ep?.supportsSingleSide, true)
+        XCTAssertEqual(ep?.uploadURL?.absoluteString, "http://192.168.43.1:18888/upload?token=\(token)&name=edited-light.zip")
+
+        // Reject invalid cases
+        XCTAssertNil(LightStudioReceiveEndpoint.parse(qrString: "http://8.8.8.8:18888/?kind=video-light-pair&v=1&token=\(token)"))
+        XCTAssertNil(LightStudioReceiveEndpoint.parse(qrString: "http://192.168.43.1:80/?kind=video-light-pair&v=1&token=\(token)"))
+        XCTAssertNil(LightStudioReceiveEndpoint.parse(qrString: "http://192.168.43.1:18888/?kind=wrong&v=1&token=\(token)"))
+        XCTAssertNil(LightStudioReceiveEndpoint.parse(qrString: "http://192.168.43.1:18888/?kind=video-light-pair&v=1&token=short"))
+    }
+
+    func testLightStudioManifestAndMinimalZipArchive() throws {
+        // Verify Lynk & Co 900 pixel canvas & MP4 container dimensions (Android U3/B4.java, J.java, O2.java)
+        XCTAssertEqual(LightStudioCanvasSpec.frontWidth, 364)
+        XCTAssertEqual(LightStudioCanvasSpec.frontHeight, 28)
+        XCTAssertEqual(LightStudioCanvasSpec.rearWidth, 246)
+        XCTAssertEqual(LightStudioCanvasSpec.rearHeight, 8)
+        XCTAssertEqual(LightStudioCanvasSpec.frontVideoWidth, 1040)
+        XCTAssertEqual(LightStudioCanvasSpec.frontVideoHeight, 256)
+        XCTAssertEqual(LightStudioCanvasSpec.frontVideoActiveHeight, 80)
+        XCTAssertEqual(LightStudioCanvasSpec.rearVideoWidth, 984)
+        XCTAssertEqual(LightStudioCanvasSpec.rearVideoHeight, 256)
+        XCTAssertEqual(LightStudioCanvasSpec.rearVideoActiveHeight, 32)
+
+        let manifest = LightStudioManifest(
+            kind: .staticImage,
+            name: "星河领克900",
+            seconds: 2.5,
+            frontSha256: String(repeating: "a", count: 64),
+            rearSha256: String(repeating: "b", count: 64),
+            singleSide: false
+        )
+        let manifestData = try manifest.encodeJSON()
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+        XCTAssertEqual(json["schema"] as? Int, 2)
+        XCTAssertEqual(json["kind"] as? String, "static")
+        XCTAssertEqual(json["name"] as? String, "星河领克900")
+
+        // Verify IEEE CRC-32 standard check vector ("123456789" -> 0xCBF43926)
+        XCTAssertEqual(MinimalZipArchive.crc32(Data("123456789".utf8)), 0xCBF4_3926)
+
+        let zipData = MinimalZipArchive.build(entries: [
+            .init(filename: "manifest.json", data: manifestData),
+            .init(filename: "front.png", data: Data([0x89, 0x50, 0x4E, 0x47])),
+            .init(filename: "rear.png", data: Data([0x89, 0x50, 0x4E, 0x47]))
+        ])
+        // Must begin with PK\x03\x04 and contain PK\x05\x06 EOCD
+        XCTAssertEqual(Array(zipData.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        XCTAssertTrue(zipData.range(of: Data([0x50, 0x4B, 0x05, 0x06])) != nil)
+    }
+}

@@ -6,14 +6,16 @@ struct DiagnosticsView: View {
 
     var body: some View {
         List {
-                Section("移植进度与实车核验清单（v0.4.0）") {
+                Section("移植进度与实车核验清单（v0.5.0）") {
                     statusRow("官方 OTA 接口下载、本地缓存与 SHA-256 校验", done: true)
                     statusRow("局域网 / 热点 ADB 发现、RSA-2048 认证与流式安装（实车通过）", done: true)
                     statusRow("领克 900 多屏空间（user 12 / 13 / 100）安装、彻底卸载与权限体检", done: true)
                     statusRow("行车记录仪热点扫码直连、在线预览与保存到系统相册", done: true)
                     statusRow("车辆安全扫码绑定、车机版本状态同步与多端解绑", done: true)
                     statusRow("远程灯语库浏览、播放/停止与车机状态同步（/rtc-v2 control）", done: true)
-                    statusRow("远程查看 WebRTC 实时视频流与多镜头切换（/rtc-v2 view）", done: true)
+                    statusRow("远程查看 WebRTC 实时视频流、多镜头切换与按住喊话（mobile_mic）", done: true)
+                    statusRow("灯语创作工作室（246×8 / 364×28 静态/动态 ZIP 导出与热点传车机）", done: true)
+                    statusRow("官方公告、行人停留预警配置与带图意见反馈", done: true)
                     statusRow("标准 iPhone 与 iPhone Duo 自适应分栏布局", done: true)
                 }
 

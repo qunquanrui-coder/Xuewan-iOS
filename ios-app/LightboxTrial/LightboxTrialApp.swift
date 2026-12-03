@@ -6,6 +6,8 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
     case carApps
     case dashcam
     case remote
+    case lightStudio
+    case community
     case tools
 
     var id: String { rawValue }
@@ -17,6 +19,8 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
         case .carApps: return "应用管理"
         case .dashcam: return "行车记录仪"
         case .remote: return "灯语与远程"
+        case .lightStudio: return "灯语创作"
+        case .community: return "公告与服务"
         case .tools: return "工具与日志"
         }
     }
@@ -28,6 +32,8 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
         case .carApps: return "square.grid.2x2.fill"
         case .dashcam: return "video.badge.waveform"
         case .remote: return "sparkles"
+        case .lightStudio: return "wand.and.stars"
+        case .community: return "megaphone.fill"
         case .tools: return "wrench.and.screwdriver"
         }
     }
@@ -52,6 +58,7 @@ private struct AdaptiveRootView: View {
     @State private var selectedDestination: AppDestination? = .dashboard
     @State private var compactTab: AppDestination = .dashboard
     @State private var showCarAppsSheet = false
+    @State private var showCommunitySheet = false
 
     var body: some View {
         Group {
@@ -102,6 +109,16 @@ private struct AdaptiveRootView: View {
                             }
                     }
                 }
+                .sheet(isPresented: $showCommunitySheet) {
+                    NavigationStack {
+                        CommunityServicesView(store: store)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("关闭") { showCommunitySheet = false }
+                                }
+                            }
+                    }
+                }
             }
         }
         .onOpenURL { url in
@@ -115,9 +132,15 @@ private struct AdaptiveRootView: View {
     }
 
     private func navigateCompact(to destination: AppDestination) {
-        if destination == .carApps {
+        switch destination {
+        case .carApps:
             showCarAppsSheet = true
-        } else {
+        case .community:
+            showCommunitySheet = true
+        case .lightStudio:
+            store.remoteHubTab = 2
+            compactTab = .remote
+        default:
             compactTab = destination
         }
     }
@@ -139,6 +162,14 @@ private struct AdaptiveRootView: View {
             DashcamView(store: store)
         case .remote:
             RemoteHubView(store: store)
+        case .lightStudio:
+            NavigationStack {
+                LightStudioView(store: store)
+            }
+        case .community:
+            NavigationStack {
+                CommunityServicesView(store: store)
+            }
         case .tools:
             ToolsView(store: store)
         }

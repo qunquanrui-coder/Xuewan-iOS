@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SwiftUI
 #if canImport(WebRTC)
@@ -36,6 +37,13 @@ final class RemoteViewClient: ObservableObject {
     @Published var dailyRemainingSec: Int = 0
     @Published var sessionRemainingSec: Int = 0
     @Published var remotePlan: String = ""
+
+    // Talkback / Intercom state
+    @Published var isTalking: Bool = false
+    @Published var talkSecondsRemaining: Int = 60
+    @Published var talkStatus: String?
+    @Published var remoteAudioEnabled: Bool = true
+
     @Published var isWebRTCAvailable: Bool = {
         #if canImport(WebRTC)
         return true
@@ -53,20 +61,24 @@ final class RemoteViewClient: ObservableObject {
     private var urlSession: URLSession?
     private var receiveTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
+    private var talkTimerTask: Task<Void, Never>?
     private var sessionId: String = ""
     private var activeBindingId: String?
     private var pendingIceServers: [RemoteICEServer] = []
     private var authSent = false
+    private var logHandler: ((String, Bool) -> Void)?
 
     func start(bindingId: String, quality: Int, onLog: ((String, Bool) -> Void)? = nil) {
         stop(reason: "RESTART", sendBye: false)
         activeBindingId = bindingId
         selectedQuality = quality
+        logHandler = onLog
         phase = .connecting
         statusDetail = "正在向云端申请一次性远程查看票据…"
         iceStateSummary = "申请中"
         cameras = []
         activeCameraId = nil
+        talkStatus = nil
         authSent = false
         onLog?("发起远程查看会话（quality=\(quality)）…", false)
 
@@ -92,6 +104,7 @@ final class RemoteViewClient: ObservableObject {
     }
 
     func stop(reason: String = "USER_EXIT", sendBye: Bool = true) {
+        stopTalkback(detail: nil)
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: reason) {
             ws.send(.string(bye)) { _ in }
@@ -113,10 +126,12 @@ final class RemoteViewClient: ObservableObject {
         remoteVideoTrack = nil
         #endif
 
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
         if case .idle = phase { return }
         phase = .idle
         iceStateSummary = "已断开"
-        statusDetail = "已释放车辆摄像头与远程查看会话。"
+        statusDetail = "已释放车辆摄像头和喊话通道。"
     }
 
     func switchCamera(_ camera: RemoteCameraInfo) {
@@ -134,6 +149,105 @@ final class RemoteViewClient: ObservableObject {
         else { return }
         ws.send(.string(msg)) { _ in }
     }
+
+    func toggleRemoteAudio() {
+        remoteAudioEnabled.toggle()
+        #if canImport(WebRTC)
+        rtcBridge?.setRemoteAudioEnabled(remoteAudioEnabled)
+        #endif
+    }
+
+    // MARK: - WebRTC Intercom / Talkback (Reoffer + mobile_mic)
+
+    func startTalkback() {
+        guard phase == .streaming, !isTalking else { return }
+        talkStatus = "正在请求麦克风权限并开启喊话通道…"
+
+        Task {
+            let granted = await requestMicrophonePermission()
+            guard granted else {
+                self.talkStatus = "未获得麦克风权限，请在 iPhone「设置 → 车机连接 → 麦克风」中允许访问。"
+                self.logHandler?("远程喊话被拒绝：无麦克风权限。", true)
+                return
+            }
+            guard self.phase == .streaming else { return }
+            do {
+                let audioSession = AVAudioSession.sharedInstance()
+                try audioSession.setCategory(
+                    .playAndRecord,
+                    mode: .voiceChat,
+                    options: [.defaultToSpeaker, .allowBluetooth]
+                )
+                try audioSession.setActive(true)
+            } catch {
+                self.talkStatus = "音频会话初始化失败：\(error.localizedDescription)"
+                self.logHandler?("AVAudioSession 初始化失败：\(error.localizedDescription)", true)
+                return
+            }
+
+            #if canImport(WebRTC)
+            self.rtcBridge?.enableLocalTalkback()
+            self.isTalking = true
+            self.talkSecondsRemaining = 60
+            self.talkStatus = "正在向车机喊话（单次最长 60 秒）…"
+            self.logHandler?("已开启远程喊话上行音频轨道（mobile_mic）。", false)
+            self.startTalkCountdown()
+            #else
+            self.talkStatus = "当前构建未包含 WebRTC 音频库。"
+            #endif
+        }
+    }
+
+    func stopTalkback(detail: String? = "已结束喊话") {
+        talkTimerTask?.cancel()
+        talkTimerTask = nil
+        #if canImport(WebRTC)
+        rtcBridge?.disableLocalTalkback()
+        #endif
+        if isTalking {
+            isTalking = false
+            talkStatus = detail
+            if let detail {
+                logHandler?("远程喊话状态：\(detail)", false)
+            }
+        }
+    }
+
+    private func startTalkCountdown() {
+        talkTimerTask?.cancel()
+        talkTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, self.isTalking else { break }
+                if self.talkSecondsRemaining > 1 {
+                    self.talkSecondsRemaining -= 1
+                } else {
+                    self.stopTalkback(detail: "单次喊话已达到 60 秒自动停止")
+                    break
+                }
+            }
+        }
+    }
+
+    private func requestMicrophonePermission() async -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        switch session.recordPermission {
+        case .granted:
+            return true
+        case .denied:
+            return false
+        case .undetermined:
+            return await withCheckedContinuation { continuation in
+                session.requestRecordPermission { allowed in
+                    continuation.resume(returning: allowed)
+                }
+            }
+        @unknown default:
+            return false
+        }
+    }
+
+    // MARK: - WebSocket Signaling
 
     private func openWebSocket(url: URL, token: String, onLog: ((String, Bool) -> Void)?) {
         let config = URLSessionConfiguration.ephemeral
@@ -170,6 +284,7 @@ final class RemoteViewClient: ObservableObject {
                 }
             } catch {
                 if !Task.isCancelled, activeBindingId != nil {
+                    stopTalkback(detail: nil)
                     phase = .error("远程查看信令中断：\(error.localizedDescription)")
                     statusDetail = "视频信令已断开：\(error.localizedDescription)"
                     onLog?("远程查看信令断开：\(error.localizedDescription)", true)
@@ -250,6 +365,24 @@ final class RemoteViewClient: ObservableObject {
             onLog?("收到车机 SDP Offer（\(sdp.count) 字节）。", false)
             handleRemoteOffer(sdp: sdp, onLog: onLog)
 
+        case "answer":
+            guard let sdp = json["sdp"] as? String, !sdp.isEmpty else { return }
+            onLog?("收到车机喊话重协商 SDP Answer（\(sdp.count) 字节）。", false)
+            #if canImport(WebRTC)
+            rtcBridge?.handleRemoteAnswer(sdp: sdp) { [weak self] error in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let error {
+                        self.stopTalkback(detail: "喊话通道协商失败：\(error.localizedDescription)")
+                        onLog?("喊话 Answer 设置失败：\(error.localizedDescription)", true)
+                    } else {
+                        self.talkStatus = "喊话通道已接通（剩余 \(self.talkSecondsRemaining)s）"
+                        onLog?("喊话重协商成功，车机已接收语音流。", false)
+                    }
+                }
+            }
+            #endif
+
         case "ice":
             guard let candidate = json["candidate"] as? String, !candidate.isEmpty else { return }
             let sdpMid = json["sdpMid"] as? String
@@ -297,6 +430,7 @@ final class RemoteViewClient: ObservableObject {
         rtcBridge?.close()
         let bridge = WebRTCPeerBridge(
             iceServers: iceServers,
+            initialRemoteAudioEnabled: remoteAudioEnabled,
             onLocalCandidate: { [weak self] candidate, sdpMid, index in
                 Task { @MainActor in
                     guard let self, let ws = self.webSocketTask,
@@ -308,6 +442,15 @@ final class RemoteViewClient: ObservableObject {
                           )
                     else { return }
                     ws.send(.string(msg)) { _ in }
+                }
+            },
+            onReoffer: { [weak self] sdp in
+                Task { @MainActor in
+                    guard let self, let ws = self.webSocketTask,
+                          let msg = RemoteViewCodec.reofferMessage(session: self.sessionId, sdp: sdp)
+                    else { return }
+                    ws.send(.string(msg)) { _ in }
+                    onLog?("已发送喊话重协商 reoffer（\(sdp.count) 字节）。", false)
                 }
             },
             onVideoTrack: { [weak self] track in
@@ -386,20 +529,32 @@ private final class WebRTCPeerBridge: NSObject, RTCPeerConnectionDelegate {
         return RTCPeerConnectionFactory(encoderFactory: encoderFactory, decoderFactory: decoderFactory)
     }()
 
+    private let stateLock = NSLock()
     private var peerConnection: RTCPeerConnection?
+    private var localAudioSource: RTCAudioSource?
+    private var localAudioTrack: RTCAudioTrack?
+    private var remoteAudioTrack: RTCAudioTrack?
+    private var remoteAudioEnabled: Bool
     private var remoteDescriptionSet = false
+    private var initialAnswerSent = false
+    private var renegotiating = false
     private var queuedCandidates: [RTCIceCandidate] = []
     private let onLocalCandidate: (String, String?, Int32) -> Void
+    private let onReoffer: (String) -> Void
     private let onVideoTrack: (RTCVideoTrack) -> Void
     private let onIceStateChange: (String, Bool) -> Void
 
     init(
         iceServers: [RemoteICEServer],
+        initialRemoteAudioEnabled: Bool,
         onLocalCandidate: @escaping (String, String?, Int32) -> Void,
+        onReoffer: @escaping (String) -> Void,
         onVideoTrack: @escaping (RTCVideoTrack) -> Void,
         onIceStateChange: @escaping (String, Bool) -> Void
     ) {
+        self.remoteAudioEnabled = initialRemoteAudioEnabled
         self.onLocalCandidate = onLocalCandidate
+        self.onReoffer = onReoffer
         self.onVideoTrack = onVideoTrack
         self.onIceStateChange = onIceStateChange
         super.init()
@@ -431,9 +586,11 @@ private final class WebRTCPeerBridge: NSObject, RTCPeerConnectionDelegate {
                 completion(.failure(error))
                 return
             }
+            self.stateLock.lock()
             self.remoteDescriptionSet = true
             let pending = self.queuedCandidates
             self.queuedCandidates.removeAll()
+            self.stateLock.unlock()
             for candidate in pending {
                 pc.add(candidate) { _ in }
             }
@@ -458,6 +615,9 @@ private final class WebRTCPeerBridge: NSObject, RTCPeerConnectionDelegate {
                     if let localError {
                         completion(.failure(localError))
                     } else {
+                        self.stateLock.lock()
+                        self.initialAnswerSent = true
+                        self.stateLock.unlock()
                         completion(.success(answer.sdp))
                     }
                 }
@@ -465,18 +625,77 @@ private final class WebRTCPeerBridge: NSObject, RTCPeerConnectionDelegate {
         }
     }
 
+    func handleRemoteAnswer(sdp: String, completion: @escaping (Error?) -> Void) {
+        guard let pc = peerConnection else {
+            completion(NSError(domain: "WebRTC", code: -3, userInfo: [NSLocalizedDescriptionKey: "PeerConnection 未初始化"]))
+            return
+        }
+        let answer = RTCSessionDescription(type: .answer, sdp: sdp)
+        pc.setRemoteDescription(answer) { [weak self] error in
+            if let self {
+                self.stateLock.lock()
+                self.renegotiating = false
+                self.stateLock.unlock()
+            }
+            completion(error)
+        }
+    }
+
+    func enableLocalTalkback() {
+        guard let pc = peerConnection else { return }
+        if localAudioTrack == nil {
+            let constraints = RTCMediaConstraints(
+                mandatoryConstraints: [
+                    "googEchoCancellation": "true",
+                    "googNoiseSuppression": "true",
+                    "googAutoGainControl": "true"
+                ],
+                optionalConstraints: nil
+            )
+            let source = Self.factory.audioSource(with: constraints)
+            let track = Self.factory.audioTrack(with: source, trackId: "mobile_mic")
+            track.isEnabled = true
+            self.localAudioSource = source
+            self.localAudioTrack = track
+            pc.add(track, streamIds: ["mobile"])
+        } else {
+            localAudioTrack?.isEnabled = true
+        }
+    }
+
+    func disableLocalTalkback() {
+        localAudioTrack?.isEnabled = false
+    }
+
+    func setRemoteAudioEnabled(_ enabled: Bool) {
+        remoteAudioEnabled = enabled
+        remoteAudioTrack?.isEnabled = enabled
+    }
+
     func addRemoteCandidate(sdp: String, sdpMid: String?, sdpMLineIndex: Int32) {
         let candidate = RTCIceCandidate(sdp: sdp, sdpMLineIndex: sdpMLineIndex, sdpMid: sdpMid)
-        if remoteDescriptionSet, let pc = peerConnection {
-            pc.add(candidate) { _ in }
-        } else {
+        stateLock.lock()
+        let isReady = remoteDescriptionSet
+        if !isReady {
             queuedCandidates.append(candidate)
+        }
+        stateLock.unlock()
+        if isReady, let pc = peerConnection {
+            pc.add(candidate) { _ in }
         }
     }
 
     func close() {
+        stateLock.lock()
         queuedCandidates.removeAll()
         remoteDescriptionSet = false
+        initialAnswerSent = false
+        renegotiating = false
+        stateLock.unlock()
+        localAudioTrack?.isEnabled = false
+        localAudioTrack = nil
+        localAudioSource = nil
+        remoteAudioTrack = nil
         peerConnection?.close()
         peerConnection = nil
     }
@@ -489,11 +708,44 @@ private final class WebRTCPeerBridge: NSObject, RTCPeerConnectionDelegate {
         if let videoTrack = stream.videoTracks.first {
             onVideoTrack(videoTrack)
         }
+        if let audioTrack = stream.audioTracks.first {
+            remoteAudioTrack = audioTrack
+            audioTrack.isEnabled = remoteAudioEnabled
+        }
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
 
-    func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
+    func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {
+        stateLock.lock()
+        guard initialAnswerSent, !renegotiating else {
+            stateLock.unlock()
+            return
+        }
+        renegotiating = true
+        stateLock.unlock()
+
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        peerConnection.offer(for: constraints) { [weak self] offer, error in
+            guard let self else { return }
+            guard let offer, error == nil else {
+                self.stateLock.lock()
+                self.renegotiating = false
+                self.stateLock.unlock()
+                return
+            }
+            peerConnection.setLocalDescription(offer) { [weak self] localErr in
+                guard let self else { return }
+                if localErr != nil {
+                    self.stateLock.lock()
+                    self.renegotiating = false
+                    self.stateLock.unlock()
+                    return
+                }
+                self.onReoffer(offer.sdp)
+            }
+        }
+    }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
         let label: String
@@ -525,6 +777,9 @@ private final class WebRTCPeerBridge: NSObject, RTCPeerConnectionDelegate {
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver, streams mediaStreams: [RTCMediaStream]) {
         if let videoTrack = rtpReceiver.track as? RTCVideoTrack {
             onVideoTrack(videoTrack)
+        } else if let audioTrack = rtpReceiver.track as? RTCAudioTrack {
+            remoteAudioTrack = audioTrack
+            audioTrack.isEnabled = remoteAudioEnabled
         }
     }
 }
