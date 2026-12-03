@@ -22,7 +22,7 @@ struct ToolsView: View {
                 rsaKeySection
             }
             .navigationTitle("扫码与工具")
-            .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item], onCompletion: inspectAPK)
+            .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item, .data, .content], onCompletion: inspectAPK)
             .task { store.ensureIdentityLoaded() }
             .task(id: qrPhoto) { await readQR(qrPhoto) }
             .sheet(isPresented: $showingCameraScanner) {

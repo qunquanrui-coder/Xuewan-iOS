@@ -8,6 +8,7 @@ struct ConnectionView: View {
     @State private var pickingAPK = false
     @State private var apkError: String?
     @State private var inspectingAPK = false
+    @State private var documentsFiles: [URL] = []
 
     private enum Field { case host, port }
 
@@ -34,10 +35,11 @@ struct ConnectionView: View {
                     Button("完成") { editing = nil }
                 }
             }
-            .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item], onCompletion: handlePickedAPK)
+            .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item, .data, .content], onCompletion: handlePickedAPK)
             .onAppear {
                 store.refreshNetworkInfo()
                 store.reloadCachedOfficialAPKs()
+                documentsFiles = LocalInspection.listDocumentsFiles()
             }
         }
     }
@@ -402,16 +404,41 @@ struct ConnectionView: View {
             Button {
                 pickingAPK = true
             } label: {
-                Label(store.apkFingerprint == nil ? "选择本机自定义 APK" : "更换本机 APK 文件", systemImage: "doc.badge.plus")
+                Label(store.apkFingerprint == nil ? "从「文件」选择本机 APK" : "更换本机 APK 文件", systemImage: "doc.badge.plus")
             }
             .disabled(store.isInstalling || inspectingAPK)
 
+            Button {
+                documentsFiles = LocalInspection.listDocumentsFiles()
+            } label: {
+                Label("刷新「我的 iPhone → 车机连接」目录（\(documentsFiles.count) 个文件）", systemImage: "folder")
+            }
+            .disabled(store.isInstalling || inspectingAPK)
+
+            ForEach(documentsFiles, id: \.path) { fileURL in
+                Button {
+                    importLocalFile(fileURL)
+                } label: {
+                    HStack {
+                        Label(fileURL.lastPathComponent, systemImage: "doc.zipper")
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("选用")
+                            .font(.caption)
+                            .foregroundStyle(.teal)
+                    }
+                }
+                .foregroundStyle(.primary)
+                .disabled(store.isInstalling || inspectingAPK)
+            }
+
             if inspectingAPK {
-                ProgressView("正在校验 APK 与计算 SHA-256…")
+                ProgressView("正在导入、校验 APK 与计算 SHA-256…")
             }
 
             if let fp = store.apkFingerprint {
-                LabeledContent("文件名", value: fp.name)
+                LabeledContent("已选文件", value: fp.name)
                 LabeledContent("大小", value: ByteCountFormatter.string(fromByteCount: fp.size, countStyle: .file))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("SHA-256").foregroundStyle(.secondary)
@@ -435,7 +462,7 @@ struct ConnectionView: View {
         } header: {
             Text("本地自定义 APK 安装")
         } footer: {
-            Text("也可以从 iPhone「文件」中选取任意可信 APK 推送到当前选定的车机用户空间，安装后自动清理 /data/local/tmp 临时文件。")
+            Text("如果「文件」选择器里文件名后缀不是 .apk（如 .apk.1 2）导致灰显点不动，可先把文件放进「我的 iPhone → 车机连接」文件夹再点上方刷新直接选用，或在「文件」中改回 .apk 后缀。")
         }
     }
 
@@ -447,21 +474,26 @@ struct ConnectionView: View {
                 apkError = error.localizedDescription
             }
         case .success(let url):
-            inspectingAPK = true
-            Task { @MainActor in
-                defer { inspectingAPK = false }
-                do {
-                    let fp = try await Task.detached(priority: .userInitiated) {
-                        try LocalInspection.fingerprint(url)
-                    }.value
-                    store.selectedAPKURL = url
-                    store.apkFingerprint = fp
-                    store.installStatus = nil
-                    store.installOutput = nil
-                    store.appendLog("已选择本机 APK：\(fp.name)（\(fp.size) 字节）")
-                } catch {
-                    apkError = error.localizedDescription
-                }
+            importLocalFile(url)
+        }
+    }
+
+    private func importLocalFile(_ url: URL) {
+        apkError = nil
+        inspectingAPK = true
+        Task { @MainActor in
+            defer { inspectingAPK = false }
+            do {
+                let imported = try await Task.detached(priority: .userInitiated) {
+                    try LocalInspection.importAndFingerprint(url)
+                }.value
+                store.selectedAPKURL = imported.localCopyURL
+                store.apkFingerprint = imported.fingerprint
+                store.installStatus = nil
+                store.installOutput = nil
+                store.appendLog("已导入本机 APK：\(imported.fingerprint.name)（\(imported.fingerprint.size) 字节）")
+            } catch {
+                apkError = error.localizedDescription
             }
         }
     }
