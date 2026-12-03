@@ -8,11 +8,12 @@ struct DiagnosticsView: View {
         NavigationStack {
             List {
                 Section("移植进度与实车核验清单") {
+                    statusRow("官方 OTA 接口下载、本地缓存与 SHA-256 校验", done: true)
                     statusRow("局域网 / 热点 ADB 发现与连接", done: true)
                     statusRow("ADB RSA-2048 认证握手（触发车机授权）", done: true)
-                    statusRow("APK 校验、sync 上传与 pm install", done: true)
+                    statusRow("领克 900 多屏空间安装（user 12 / 13 / 100）与悬浮窗配权", done: true)
                     statusRow("相机实时扫码与热点/配对二维码解析", done: true)
-                    statusRow("领克 900 2.5.0.0 实车授权与安装实测", done: false)
+                    statusRow("领克 900 2.5.0.0 实车安装与授权实测", done: false)
                     statusRow("绑定后远程查看（WebRTC）/ 记录仪 / 灯语接口", done: false)
                 }
 

@@ -1,12 +1,13 @@
 # 车机连接 iOS 试用版
 
-这是以 LIGHTBOX 手机端移植为目标的独立 SwiftUI 应用。普通 iPhone 的最低系统版本为 iOS 16.0，使用 iOS 27.2 SDK 构建以适配 iPhone Duo 的内外屏动态布局。当前版本为 **0.2.0**。[Apple 的 iPhone Duo 适配说明](https://developer.apple.com/iphone-duo/prepare/)
+这是以 LIGHTBOX 手机端移植为目标的独立 SwiftUI 应用。普通 iPhone 的最低系统版本为 iOS 16.0，使用 iOS 27.2 SDK 构建以适配 iPhone Duo 的内外屏动态布局。当前版本为 **0.3.0**。[Apple 的 iPhone Duo 适配说明](https://developer.apple.com/iphone-duo/prepare/)
 
 | 能力 | 当前实现 |
 | --- | --- |
+| 官方车机包 OTA 下载与缓存 | 对接官方公开 OTA 接口（`api.xuewan.uk`），支持查询与流式下载 **LIGHTBOX MAX（中控）**、**后排吸顶屏**、**壁纸组件**，自动核对字节数与 SHA-256 并缓存在本机，支持有网预下载、上车离线推送 |
 | 自动发现车机 | 支持 Bonjour（`_adb._tcp` / `_adb-tls-connect._tcp`）、车机热点常用网关快速探测与当前 `/24` 局域网 5555 端口扫描，也可手动填写 IPv4 与端口 |
-| 完整 ADB 认证与设备信息 | 在 iOS Keychain 生成并持久化 RSA-2048 密钥，完成标准 ADB `AUTH` 签名与公钥发送（触发车机调试授权弹窗），读取机型、Android 版本、分辨率与已安装相关包名；保留只读首包诊断模式 |
-| 车机 APK 推送与安装 | 通过系统文件选择器选取 `.apk`，校验 ZIP 魔数与 SHA-256 后，经 ADB `sync` 上传至 `/data/local/tmp` 并执行 `pm install -r -d`，实时展示上传进度与安装回执并自动清理临时文件 |
+| 完整 ADB 认证与用户空间识别 | 在 iOS Keychain 生成并持久化 RSA-2048 密钥，完成标准 ADB `AUTH` 签名与公钥发送（兼容 `0x01000001` 免校验模式），读取机型、Android 版本、分辨率、`pm list users` 用户空间及已安装相关包名 |
+| 领克 900 多屏安装与配权 | 支持按 `--user 12`（中控）/ `13`（副驾）/ `100`（后排娱乐屏）或默认空间执行 `pm install -r -d`，安装 `uk.xuewan.lightbox` 后可自动核验包路径、开启 `SYSTEM_ALERT_WINDOW` 悬浮窗权限并拉起后台服务；也支持选取本机任意 `.apk` 安装 |
 | 相机实时扫码 & 照片读码 | 支持相机实时扫描及从相册识别二维码，自动解析车机绑定 URL、热点 Wi-Fi 二维码、ADB 无线配对二维码与 JSON 数据 |
 | 运行日志与密钥管理 | 实时记录时间戳日志（可一键复制用于实车排障），支持查看/复制/重置本机 ADB RSA 指纹 |
 

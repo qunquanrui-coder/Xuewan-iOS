@@ -137,4 +137,43 @@ final class ADBProtocolTests: XCTestCase {
             XCTFail("Expected JSON payload")
         }
     }
+
+    func testOTAPackageMetadataParsingAndValidation() throws {
+        let json = """
+        {
+          "packageName": "uk.xuewan.lightbox",
+          "versionName": "3.7.0",
+          "versionCode": 118,
+          "payloadUrl": "https://linkco900-1308841877.cos.ap-guangzhou.myqcloud.com/lbdl/lightbox_max_direct.bin?q-signature=abc",
+          "size": 128338765,
+          "sha256": "F5BB1AB836B28BFE83AC6D355EF92C3089F8510E184ACB9D20F64C6AF1B44DB9",
+          "expiresIn": 3600
+        }
+        """
+        let meta = try OTAPackageMetadata.parse(data: Data(json.utf8), kind: .lightboxMax)
+        XCTAssertEqual(meta.packageName, "uk.xuewan.lightbox")
+        XCTAssertEqual(meta.versionName, "3.7.0")
+        XCTAssertEqual(meta.versionCode, 118)
+        XCTAssertEqual(meta.size, 128338765)
+        XCTAssertEqual(meta.sha256, "f5bb1ab836b28bfe83ac6d355ef92c3089f8510e184acb9d20f64c6af1b44db9")
+
+        // Reject wrong package name
+        XCTAssertThrowsError(try OTAPackageMetadata.parse(data: Data(json.utf8), kind: .lightboxRear))
+    }
+
+    func testADBUserProfileParser() {
+        let output = """
+        Users:
+            UserInfo{0:Driver:413} running
+            UserInfo{12:CenterDisplay:13} running
+            UserInfo{13:Passenger:13}
+            UserInfo{100:RearEntertainment:13} running
+        """
+        let users = ADBUserProfileParser.parse(output)
+        XCTAssertEqual(users.map(\.id), [0, 12, 13, 100])
+        XCTAssertTrue(users[1].isRunning)
+        XCTAssertFalse(users[2].isRunning)
+        XCTAssertTrue(users[1].displayLabel.contains("中控屏"))
+        XCTAssertTrue(users[3].displayLabel.contains("后排娱乐屏"))
+    }
 }

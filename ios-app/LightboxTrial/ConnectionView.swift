@@ -11,16 +11,21 @@ struct ConnectionView: View {
 
     private enum Field { case host, port }
 
+    private var isConnected: Bool {
+        store.connectedDeviceInfo != nil
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                officialOTASection
                 discoverySection
                 endpointSection
                 statusSection
-                if case .connected(let info) = store.connectionState {
+                if let info = store.connectedDeviceInfo {
                     deviceInfoSection(info)
                 }
-                apkInstallSection
+                localAPKSection
             }
             .navigationTitle("车机连接与安装")
             .toolbar {
@@ -30,9 +35,191 @@ struct ConnectionView: View {
                 }
             }
             .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item], onCompletion: handlePickedAPK)
-            .onAppear { store.refreshNetworkInfo() }
+            .onAppear {
+                store.refreshNetworkInfo()
+                store.reloadCachedOfficialAPKs()
+            }
         }
     }
+
+    // MARK: - Official OTA Section
+
+    private var officialOTASection: some View {
+        Section {
+            if store.isCheckingOTA {
+                HStack {
+                    ProgressView()
+                    Text("正在查询官方最新版本…")
+                }
+            } else {
+                Button {
+                    store.refreshOfficialCatalog()
+                } label: {
+                    Label("检查官方最新车机包（api.xuewan.uk）", systemImage: "arrow.clockwise.icloud")
+                }
+                .disabled(store.downloadingKind != nil)
+            }
+
+            targetUserPicker
+
+            Toggle("安装 MAX 后自动补开悬浮窗权限并拉起服务", isOn: $store.enableLightboxPostSetup)
+                .font(.subheadline)
+
+            ForEach(OfficialCarPackageKind.allCases) { kind in
+                officialPackageRow(kind)
+            }
+
+            if let downloading = store.downloadingKind {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: store.downloadProgress)
+                    HStack {
+                        Text(store.downloadStatus ?? "正在下载 \(downloading.title)…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("取消", role: .destructive) {
+                            store.cancelDownload()
+                        }
+                        .font(.caption)
+                    }
+                }
+            } else if let status = store.downloadStatus {
+                Label(status, systemImage: "checkmark.circle")
+                    .font(.caption)
+            }
+
+            if let otaError = store.otaError {
+                Label(otaError, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            installProgressFeedback
+        } header: {
+            Text("官方车机软件（学玩 OTA）")
+        } footer: {
+            Text("建议先在家庭 Wi-Fi / 5G 下点击“下载并校验”将安装包缓存在本机，上车连领克 900 热点并通过下方 ADB 认证后即可离线一键推送安装。")
+        }
+    }
+
+    private var targetUserPicker: some View {
+        Picker("安装目标空间", selection: $store.selectedUserId) {
+            Text("默认空间（不加 --user）").tag(AppSessionStore.defaultUserSentinel)
+            Text("中控屏（user 12）").tag(12)
+            Text("副驾屏（user 13）").tag(13)
+            Text("后排娱乐屏（user 100）").tag(100)
+            if let info = store.connectedDeviceInfo {
+                ForEach(info.users.filter { ![12, 13, 100].contains($0.id) }) { user in
+                    Text(user.displayLabel).tag(user.id)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func officialPackageRow(_ kind: OfficialCarPackageKind) -> some View {
+        let meta = store.otaMetadata[kind]
+        let cached = store.cachedOfficialAPKs[kind]
+        let isDownloadingThis = store.downloadingKind == kind
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(kind.title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if let cached {
+                    Text("已缓存 v\(cached.versionName)")
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.teal.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.teal)
+                } else if let meta {
+                    Text("v\(meta.versionName)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(kind.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if let meta {
+                Text("官方最新：v\(meta.versionName) (build \(meta.versionCode)) · \(ByteCountFormatter.string(fromByteCount: meta.size, countStyle: .file))")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            } else if let cached {
+                Text("本地缓存：\(ByteCountFormatter.string(fromByteCount: cached.size, countStyle: .file)) · SHA \(cached.sha256.prefix(12))…")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    store.downloadOfficialPackage(kind)
+                } label: {
+                    Label(cached == nil ? "下载并校验" : "更新缓存", systemImage: "icloud.and.arrow.down")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.downloadingKind != nil || store.isInstalling)
+
+                if cached != nil {
+                    Button {
+                        if kind == .lightboxRear && store.selectedUserId == 12 {
+                            store.selectedUserId = 100
+                        }
+                        store.installOfficialPackage(kind)
+                    } label: {
+                        Label(isConnected ? "推送安装" : "待连车机", systemImage: "arrow.up.doc.fill")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!isConnected || store.isInstalling || isDownloadingThis)
+
+                    Spacer()
+
+                    Button(role: .destructive) {
+                        store.deleteCachedOfficialPackage(kind)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(store.isInstalling || isDownloadingThis)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var installProgressFeedback: some View {
+        if store.isInstalling {
+            VStack(alignment: .leading, spacing: 8) {
+                ProgressView(value: store.installProgress)
+                Text(store.installStatus ?? "正在推送并安装…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else if let status = store.installStatus {
+            Label(status, systemImage: "checkmark.seal")
+                .font(.caption)
+        }
+
+        if let output = store.installOutput {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("车机安装回执").foregroundStyle(.secondary).font(.caption)
+                Text(output)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    // MARK: - Discovery & Connection Sections
 
     private var discoverySection: some View {
         Section {
@@ -156,7 +343,7 @@ struct ConnectionView: View {
     @ViewBuilder
     private var statusSection: some View {
         switch store.connectionState {
-        case .disconnected:
+        case .disconnected, .connected:
             EmptyView()
         case .connecting(let detail):
             Section("连接进度") {
@@ -172,8 +359,6 @@ struct ConnectionView: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
             }
-        case .connected:
-            EmptyView()
         }
 
         if let probeResult = store.probeResult {
@@ -191,6 +376,14 @@ struct ConnectionView: View {
             LabeledContent("系统版本", value: info.buildDisplay)
             LabeledContent("屏幕分辨率", value: info.screenSize)
             LabeledContent("ADB 协议", value: String(format: "0x%08x（帧上限 %d KB）", info.protocolVersion, info.peerMaxData / 1024))
+            if !info.users.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("检测到的用户空间").foregroundStyle(.secondary)
+                    Text(info.users.map(\.displayLabel).joined(separator: "\n"))
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
+            }
             if !info.lightboxPackages.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("已检测到相关包名").foregroundStyle(.secondary)
@@ -202,17 +395,14 @@ struct ConnectionView: View {
         }
     }
 
-    private var isConnected: Bool {
-        if case .connected = store.connectionState { return true }
-        return false
-    }
+    // MARK: - Local Custom APK Section
 
-    private var apkInstallSection: some View {
+    private var localAPKSection: some View {
         Section {
             Button {
                 pickingAPK = true
             } label: {
-                Label(store.apkFingerprint == nil ? "选择要推送的本地 APK" : "更换本地 APK 文件", systemImage: "doc.badge.plus")
+                Label(store.apkFingerprint == nil ? "选择本机自定义 APK" : "更换本机 APK 文件", systemImage: "doc.badge.plus")
             }
             .disabled(store.isInstalling || inspectingAPK)
 
@@ -230,48 +420,22 @@ struct ConnectionView: View {
                         .textSelection(.enabled)
                 }
 
-                if store.isInstalling {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ProgressView(value: store.installProgress)
-                        Text(store.installStatus ?? "正在推送并安装…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Button {
-                        store.installSelectedAPK()
-                    } label: {
-                        Label(isConnected ? "推送并安装到已连接车机" : "请先在上方完成车机 ADB 连接", systemImage: "arrow.up.doc.fill")
-                    }
-                    .disabled(!isConnected)
+                Button {
+                    store.installSelectedAPK()
+                } label: {
+                    Label(isConnected ? "推送并安装到目标空间" : "请先完成车机 ADB 连接", systemImage: "arrow.up.doc.fill")
                 }
-            } else if !isConnected {
-                Text("可先从 iPhone「文件」中预选车机 APK，连接并认证车机后即可一键推送安装。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .disabled(!isConnected || store.isInstalling)
             }
 
             if let apkError {
                 Label(apkError, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.red)
             }
-
-            if let status = store.installStatus, !store.isInstalling {
-                Label(status, systemImage: "checkmark.seal")
-            }
-
-            if let output = store.installOutput {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("pm install 返回").foregroundStyle(.secondary)
-                    Text(output)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                }
-            }
         } header: {
-            Text("车机 APK 安装")
+            Text("本地自定义 APK 安装")
         } footer: {
-            Text("使用标准 ADB sync 上传到 /data/local/tmp 并执行 pm install -r -d，完成后自动清理临时文件。是否允许安装取决于车机系统策略。")
+            Text("也可以从 iPhone「文件」中选取任意可信 APK 推送到当前选定的车机用户空间，安装后自动清理 /data/local/tmp 临时文件。")
         }
     }
 
@@ -294,7 +458,7 @@ struct ConnectionView: View {
                     store.apkFingerprint = fp
                     store.installStatus = nil
                     store.installOutput = nil
-                    store.appendLog("已选择 APK：\(fp.name)（\(fp.size) 字节）")
+                    store.appendLog("已选择本机 APK：\(fp.name)（\(fp.size) 字节）")
                 } catch {
                     apkError = error.localizedDescription
                 }

@@ -51,6 +51,7 @@ struct ADBDeviceInfo: Equatable, Sendable {
     let buildDisplay: String
     let screenSize: String
     let lightboxPackages: [String]
+    let users: [AndroidUserProfile]
 }
 
 final class ADBConnection: @unchecked Sendable {
@@ -163,6 +164,9 @@ final class ADBConnection: @unchecked Sendable {
             .map { $0.replacingOccurrences(of: "package:", with: "").trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
 
+        let usersOutput = (try? await runShell("pm list users 2>/dev/null", timeout: 10)) ?? ""
+        let users = ADBUserProfileParser.parse(usersOutput)
+
         return ADBDeviceInfo(
             endpoint: endpoint,
             protocolVersion: protocolVersion,
@@ -173,7 +177,8 @@ final class ADBConnection: @unchecked Sendable {
             androidVersion: map["REL"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
             buildDisplay: map["BLD"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
             screenSize: map["WMS"].flatMap { $0.isEmpty ? nil : $0 } ?? "未知",
-            lightboxPackages: packages
+            lightboxPackages: packages,
+            users: users
         )
     }
 
@@ -203,6 +208,8 @@ final class ADBConnection: @unchecked Sendable {
 
     func pushAndInstallAPK(
         from fileURL: URL,
+        targetUserId: Int? = nil,
+        configureLightboxMax: Bool = false,
         onStatus: @escaping @Sendable (String) -> Void,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> String {
@@ -220,16 +227,59 @@ final class ADBConnection: @unchecked Sendable {
         onStatus("正在通过 ADB sync 上传至 \(remotePath)…")
         try await pushFile(fileURL: fileURL, totalBytes: Int64(totalSize), remotePath: remotePath, onProgress: onProgress)
 
-        onStatus("上传完成，正在执行 pm install 安装…")
+        let installCommand: String
+        if let userId = targetUserId {
+            installCommand = "pm install --user \(userId) -r -d '\(remotePath)' 2>&1"
+            onStatus("上传完成，正在安装到 user \(userId)…")
+        } else {
+            installCommand = "pm install -r -d '\(remotePath)' 2>&1"
+            onStatus("上传完成，正在执行 pm install 安装…")
+        }
+
         let installResult: Result<String, Error>
         do {
-            let output = try await runShell("pm install -r -d '\(remotePath)' 2>&1", timeout: 120)
+            let output = try await runShell(installCommand, timeout: 180)
             installResult = .success(output.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             installResult = .failure(error)
         }
         _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
-        return try installResult.get()
+        var summary = try installResult.get()
+
+        if configureLightboxMax && summary.localizedCaseInsensitiveContains("Success") {
+            let userId = targetUserId ?? 12
+            onStatus("安装成功，正在校验并开启 user \(userId) 的悬浮窗权限与服务…")
+            let postSummary = await configureLightboxPostInstall(userId: userId)
+            summary += "\n" + postSummary
+        }
+        return summary
+    }
+
+    private func configureLightboxPostInstall(userId: Int) async -> String {
+        var lines: [String] = []
+        let pathOut = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox 2>&1", timeout: 10)) ?? ""
+        if pathOut.contains("package:") {
+            lines.append("已确认 uk.xuewan.lightbox 存在于 user \(userId)")
+        } else {
+            lines.append("警告：pm path --user \(userId) 未返回包路径（\(pathOut.trimmingCharacters(in: .whitespacesAndNewlines))）")
+        }
+
+        _ = try? await runShell("appops set --user \(userId) uk.xuewan.lightbox SYSTEM_ALERT_WINDOW allow 2>&1", timeout: 10)
+        let opOut = ((try? await runShell("appops get --user \(userId) uk.xuewan.lightbox SYSTEM_ALERT_WINDOW 2>&1", timeout: 10)) ?? "").lowercased()
+        if opOut.contains("allow") {
+            lines.append("悬浮窗权限 SYSTEM_ALERT_WINDOW：已开启")
+            for service in [
+                "uk.xuewan.lightbox/com.test.aidldemo.TurnBlindOverlayService",
+                "uk.xuewan.lightbox/com.test.aidldemo.FsFloatService",
+                "uk.xuewan.lightbox/com.test.aidldemo.MobileV2Service",
+            ] {
+                _ = try? await runShell("am start-foreground-service --user \(userId) -n \(service) 2>&1", timeout: 10)
+            }
+            lines.append("已发送 LIGHTBOX 后台服务拉起指令")
+        } else {
+            lines.append("悬浮窗权限未确认开启（可在车机系统设置中手动允许）")
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Sync Stream Upload
