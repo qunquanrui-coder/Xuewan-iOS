@@ -62,7 +62,7 @@ final class AppSessionStore: ObservableObject {
         self.host = UserDefaults.standard.string(forKey: "last_adb_host") ?? ""
         self.port = UserDefaults.standard.string(forKey: "last_adb_port") ?? "5555"
         self.localWiFiIP = DeviceDiscovery.currentWiFiIPv4()
-        loadIdentity()
+        loadIdentityAsync()
     }
 
     var endpoint: LocalEndpoint? {
@@ -92,17 +92,25 @@ final class AppSessionStore: ObservableObject {
         logs.map { "[\($0.timestamp)] \($0.isError ? "ERROR " : "")\($0.message)" }.joined(separator: "\n")
     }
 
-    func loadIdentity() {
-        do {
-            let loaded = try ADBKeyStore.loadOrCreateIdentity()
-            self.identity = loaded
-            self.keyFingerprint = loaded.colonFingerprint
-            self.keyPersisted = loaded.persistedInKeychain
-            appendLog("已加载 ADB RSA-2048 密钥（\(loaded.persistedInKeychain ? "Keychain 持久化" : "临时会话密钥")）。")
-        } catch {
-            self.keyFingerprint = "生成失败：\(error.localizedDescription)"
-            appendLog(error.localizedDescription, isError: true)
+    func loadIdentityAsync() {
+        Task {
+            do {
+                let loaded = try await Task.detached(priority: .utility) {
+                    try ADBKeyStore.loadOrCreateIdentity()
+                }.value
+                self.identity = loaded
+                self.keyFingerprint = loaded.colonFingerprint
+                self.keyPersisted = loaded.persistedInKeychain
+                appendLog("已加载 ADB RSA-2048 密钥（\(loaded.persistedInKeychain ? "Keychain 持久化" : "临时会话密钥")）。")
+            } catch {
+                self.keyFingerprint = "生成失败：\(error.localizedDescription)"
+                appendLog(error.localizedDescription, isError: true)
+            }
         }
+    }
+
+    func loadIdentity() {
+        loadIdentityAsync()
     }
 
     func resetIdentity() {
@@ -198,17 +206,25 @@ final class AppSessionStore: ObservableObject {
 
     func connectAuthenticated() {
         guard let endpoint else { return }
-        guard let identity else {
-            loadIdentity()
-            return
-        }
         disconnect()
-        connectionState = .connecting("正在连接 \(endpoint.host):\(endpoint.port)…")
+        connectionState = .connecting("正在准备 ADB 密钥并连接 \(endpoint.host):\(endpoint.port)…")
         appendLog("发起完整 ADB 认证连接：\(endpoint.host):\(endpoint.port)")
 
         connectTask = Task {
             do {
-                let session = try await ADBConnection.connect(to: endpoint, identity: identity) { [weak self] status in
+                let activeIdentity: ADBKeyStore.Identity
+                if let existing = self.identity {
+                    activeIdentity = existing
+                } else {
+                    let created = try await Task.detached(priority: .userInitiated) {
+                        try ADBKeyStore.loadOrCreateIdentity()
+                    }.value
+                    self.identity = created
+                    self.keyFingerprint = created.colonFingerprint
+                    self.keyPersisted = created.persistedInKeychain
+                    activeIdentity = created
+                }
+                let session = try await ADBConnection.connect(to: endpoint, identity: activeIdentity) { [weak self] status in
                     Task { @MainActor in
                         guard let self else { return }
                         self.connectionState = .connecting(status)

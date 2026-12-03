@@ -120,10 +120,9 @@ enum ADBKeyStore {
         guard let der = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
             throw StoreError.publicKeyUnavailable
         }
-        let payload = try ADBRSAPublicKey.formatPayload(pkcs1PublicKeyDER: der, comment: "xuewan-ios@iphone")
-        // Compute SHA-256 of the raw 524-byte ADB public key struct (matches Android debugging dialog fingerprint).
         let (modulus, exponent) = try ADBRSAPublicKey.parsePKCS1DER(der)
         let rawStruct = try ADBRSAPublicKey.encodeStruct(modulusBigEndian: modulus, exponent: exponent)
+        let payload = Data("\(rawStruct.base64EncodedString()) xuewan-ios@iphone\0".utf8)
         let digest = SHA256.hash(data: rawStruct).map { String(format: "%02x", $0) }.joined()
         return Identity(
             privateKey: privateKey,
