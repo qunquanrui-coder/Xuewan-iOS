@@ -1,0 +1,68 @@
+{
+  "file": "lightbox-mobile-3.6.7-build43-protected.apk",
+  "size_bytes": 27385940,
+  "sha256": "74dad428d7374c98ab4df7495eb6e64c8709a97d34d4861efcf7539fcb455456",
+  "label": "LIGHTBOX",
+  "package": "uk.xuewan.lightbox.mobile",
+  "version_name": "3.6.7",
+  "version_code": "43",
+  "min_sdk": "26",
+  "target_sdk": "35",
+  "application": "QymHFnhJtlYkcoTR.ProxyApplication",
+  "component_factory": "QymHFnhJtlYkcoTR.ProxyComponentFactory",
+  "launcher_activity": "uk.xuewan.lightbox.mobile.MainActivity",
+  "cleartext_traffic": "true",
+  "permissions": [
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.CAMERA",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
+    "android.permission.INTERNET",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.RECORD_AUDIO",
+    "android.permission.REQUEST_INSTALL_PACKAGES",
+    "uk.xuewan.lightbox.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+  ],
+  "archive_entries": 377,
+  "top_level_dex": [
+    {
+      "name": "classes.dex",
+      "size_bytes": 6266833,
+      "classes": [
+        "LQymHFnhJtlYkcoTR/JniBridge;",
+        "LQymHFnhJtlYkcoTR/MainActivity;",
+        "LQymHFnhJtlYkcoTR/ProxyApplication;",
+        "LQymHFnhJtlYkcoTR/ProxyComponentFactory;",
+        "LQymHFnhJtlYkcoTR/a;",
+        "LQymHFnhJtlYkcoTR/b;"
+      ],
+      "string_count": 155,
+      "marker_counts": {
+        "adb": 0,
+        "android_package_installer": 0,
+        "android_network_discovery": 0,
+        "websocket": 0,
+        "webrtc": 0
+      }
+    }
+  ],
+  "native_libraries": [
+    "assets/vwwwwwvwww/arm/libe01ce7566771bf96.so",
+    "assets/vwwwwwvwww/arm64/libe01ce7566771bf96.so",
+    "assets/vwwwwwvwww/x86/libe01ce7566771bf96.so",
+    "assets/vwwwwwvwww/x86_64/libe01ce7566771bf96.so",
+    "lib/arm64-v8a/libandroidx.graphics.path.so",
+    "lib/arm64-v8a/libjingle_peerconnection_so.so"
+  ],
+  "signing_data_present": {
+    "v1": true,
+    "v2": true,
+    "v3": true
+  },
+  "embedded_certificate_sha256": [
+    "baf80393e479e0b130130900f83ddf4cd4fc8ed290cfe20a3d37f511d1dae185"
+  ]
+}

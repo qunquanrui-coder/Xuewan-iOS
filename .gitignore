@@ -1,0 +1,9 @@
+/android-original/*.apk
+/build/*
+!/build/.gitkeep
+__pycache__/
+.venv/
+.DS_Store
+DerivedData/
+*.xcuserstate
+xcuserdata/
