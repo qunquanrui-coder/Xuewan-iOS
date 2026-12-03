@@ -1,6 +1,11 @@
 # 学玩 LIGHTBOX 手机端 iOS 移植
 
-移植对象是 LIGHTBOX 手机端 3.6.7 / build 43。车机应用使用原版 APK 和原有分发渠道。手机端功能以现有 APK 的操作和行为为参照，目标车型为领克 900。已确认 Android 客户端在模拟器里用 ADB 发现及识别安装目标，其他车机通信还要按各功能验证。[手机端功能范围](docs/mobile-scope.md)
+移植对象是 LIGHTBOX 手机端 3.6.7 / build 43，目标车型为领克 900（Flyme Auto 2.5）。当前已发布原生 SwiftUI iOS 客户端（支持普通 iPhone iOS 16.0+ 与 iPhone Duo），支持官方车机包 OTA 下载与校验、热点/局域网自动发现、完整 ADB RSA-2048 认证、领克 900 多屏空间（`user 12 / 13 / 100`）流式安装、悬浮窗权限补齐、多空间残留清理与相机实时扫码。[手机端功能范围](docs/mobile-scope.md)
+
+## 快速下载与免费自签名安装（无需购买全能签）
+
+1. 前往 **[GitHub Releases](https://github.com/qunquanrui-coder/Xuewan-iOS/releases)** 下载最新版 `LightboxTrial-unsigned.ipa`。
+2. 完整免费自签名与 7 天全自动续签教程（**SideStore + LocalDevVPN/StosVPN + iOS 快捷指令自动化**，0 费用、首次装好后脱离电脑自动续签）：查看 **[iOS 免费自签名安装与自动续签指南](docs/ios-sideload-guide.md)**。
 
 | 目录 | 内容 |
 | --- | --- |
