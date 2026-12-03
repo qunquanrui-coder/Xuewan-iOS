@@ -7,6 +7,7 @@ struct ConnectionView: View {
     @FocusState private var editing: Field?
     @State private var pickingAPK = false
     @State private var documentsFiles: [URL] = []
+    @State private var pendingUninstallKind: OfficialCarPackageKind?
 
     private enum Field { case host, port }
 
@@ -48,6 +49,24 @@ struct ConnectionView: View {
                 store.refreshNetworkInfo()
                 store.reloadCachedOfficialAPKs()
                 documentsFiles = LocalInspection.listDocumentsFiles()
+            }
+            .confirmationDialog(
+                "彻底卸载并清理多空间残留？",
+                isPresented: Binding(
+                    get: { pendingUninstallKind != nil },
+                    set: { if !$0 { pendingUninstallKind = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let kind = pendingUninstallKind {
+                    Button("彻底卸载 \(kind.expectedPackageName)", role: .destructive) {
+                        pendingUninstallKind = nil
+                        store.uninstallOfficialPackage(kind)
+                    }
+                }
+                Button("取消", role: .cancel) { pendingUninstallKind = nil }
+            } message: {
+                Text("将从所有车机用户空间（user 0 / 12 / 13 / 100）及全局包记录中卸载该应用，解决签名不一致（INSTALL_FAILED_UPDATE_INCOMPATIBLE）问题。")
             }
         }
     }
@@ -102,6 +121,16 @@ struct ConnectionView: View {
                 Label(otaError, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
+            }
+
+            if isConnected {
+                Button(role: .destructive) {
+                    pendingUninstallKind = .lightboxMax
+                } label: {
+                    Label("彻底卸载车机端 LIGHTBOX MAX（清残留解决签名冲突）", systemImage: "trash.slash")
+                        .font(.subheadline)
+                }
+                .disabled(store.isInstalling)
             }
 
             installProgressFeedback

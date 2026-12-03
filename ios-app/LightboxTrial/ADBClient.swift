@@ -317,6 +317,34 @@ final class ADBConnection: @unchecked Sendable {
         return summary
     }
 
+    /// Thoroughly removes a Lightbox package and any multi-user uninstall residue so a cleanly signed official APK can be installed.
+    func uninstallPackageCompletely(
+        packageName: String,
+        knownUsers: [AndroidUserProfile]
+    ) async throws -> String {
+        let allowed = Set(OfficialCarPackageKind.allCases.map(\.expectedPackageName))
+        guard allowed.contains(packageName) else {
+            throw ADBClientError.streamRejected("仅允许清理学玩 LIGHTBOX 相关包名：\(packageName)")
+        }
+        var lines: [String] = []
+        let userIds = Set(knownUsers.map(\.id) + [0, 12, 13, 100]).sorted()
+        for uid in userIds {
+            let out = (try? await runShell("pm uninstall --user \(uid) \(packageName) 2>&1", timeout: 15)) ?? ""
+            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                lines.append("user \(uid): \(trimmed)")
+            }
+        }
+        let globalOut = (try? await runShell("pm uninstall \(packageName) 2>&1", timeout: 20)) ?? ""
+        let trimmedGlobal = globalOut.trimmingCharacters(in: .whitespacesAndNewlines)
+        lines.append("全局残留清理: \(trimmedGlobal.isEmpty ? "无输出" : trimmedGlobal)")
+
+        let checkOut = (try? await runShell("pm list packages -u \(packageName) 2>&1", timeout: 10)) ?? ""
+        let stillPresent = checkOut.contains("package:\(packageName)")
+        lines.append(stillPresent ? "检查结果：系统仍存在包记录（\(checkOut.trimmingCharacters(in: .whitespacesAndNewlines))）" : "检查结果：已彻底清理干净，可以重新安装官方原版。")
+        return lines.joined(separator: "\n")
+    }
+
     private func configureLightboxPostInstall(userId: Int) async -> String {
         var lines: [String] = []
         let pathOut = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox 2>&1", timeout: 10)) ?? ""

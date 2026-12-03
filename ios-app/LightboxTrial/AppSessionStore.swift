@@ -456,6 +456,38 @@ final class AppSessionStore: ObservableObject {
         )
     }
 
+    func uninstallOfficialPackage(_ kind: OfficialCarPackageKind) {
+        guard !isInstalling else { return }
+        guard activeConnection != nil || endpoint != nil else { return }
+        isInstalling = true
+        installProgress = 0
+        installOutput = nil
+        installStatus = "正在彻底卸载 \(kind.expectedPackageName) 及多空间残留…"
+        appendLog("开始彻底卸载 \(kind.expectedPackageName)（含全部用户空间与全局残留）…")
+
+        Task {
+            defer { isInstalling = false }
+            do {
+                let connection = try await ensureActiveConnection()
+                let knownUsers = connectedDeviceInfo?.users ?? []
+                let output = try await connection.uninstallPackageCompletely(
+                    packageName: kind.expectedPackageName,
+                    knownUsers: knownUsers
+                )
+                self.installOutput = output
+                self.installStatus = "卸载与残留清理已执行，请查看下方回执。"
+                self.appendLog("卸载回执：\n\(output)")
+                if let refreshed = try? await connection.fetchDeviceInfo() {
+                    self.connectionState = .connected(refreshed)
+                }
+            } catch {
+                self.installStatus = "卸载失败：\(error.localizedDescription)"
+                self.installOutput = error.localizedDescription
+                self.appendLog("卸载失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
     private func ensureActiveConnection() async throws -> ADBConnection {
         if let existing = activeConnection, existing.isAlive {
             return existing
