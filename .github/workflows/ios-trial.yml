@@ -57,6 +57,11 @@ jobs:
           if [ -d "$app/Frameworks/WebRTC.framework" ]; then
             echo "Verified embedded WebRTC.framework"
             xcrun lipo -verify_arch arm64 "$app/Frameworks/WebRTC.framework/WebRTC"
+            xcrun otool -l "$app/LightboxTrial" | grep -A 2 LC_RPATH
+            xcrun otool -l "$app/LightboxTrial" | grep -q "@executable_path/Frameworks" || {
+              echo "::error::Missing @executable_path/Frameworks in LC_RPATH (would crash on launch loading WebRTC.framework)"
+              exit 1
+            }
           else
             echo "::error::Expected WebRTC.framework to be embedded in LightboxTrial.app/Frameworks"
             ls -la "$app"
