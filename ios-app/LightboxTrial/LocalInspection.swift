@@ -21,6 +21,11 @@ enum LocalInspection {
         let sha256: String
     }
 
+    struct ImportedAPK: Sendable {
+        let fingerprint: APKFingerprint
+        let localCopyURL: URL
+    }
+
     static func fingerprint(_ url: URL) throws -> APKFingerprint {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -47,7 +52,7 @@ enum LocalInspection {
     }
 
     /// Validates ZIP/APK header, computes SHA-256, and copies the file into the app sandbox so later ADB push never loses security-scoped access.
-    static func importAndFingerprint(_ url: URL) throws -> (fingerprint: APKFingerprint, localCopyURL: URL) {
+    static func importAndFingerprint(_ url: URL) throws -> ImportedAPK {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -95,7 +100,10 @@ enum LocalInspection {
             size += Int64(block.count)
         }
         let digest = sha.finalize().map { String(format: "%02x", $0) }.joined()
-        return (APKFingerprint(name: url.lastPathComponent, size: size, sha256: digest), destination)
+        return ImportedAPK(
+            fingerprint: APKFingerprint(name: url.lastPathComponent, size: size, sha256: digest),
+            localCopyURL: destination
+        )
     }
 
     /// Lists regular files placed directly inside the app's Documents folder ("我的 iPhone → 车机连接").
@@ -110,9 +118,9 @@ enum LocalInspection {
         }
         return entries.filter {
             (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }.sorted {
-            let d1 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let d2 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        }.sorted { lhs, rhs in
+            let d1 = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let d2 = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             return d1 > d2
         }
     }
