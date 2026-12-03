@@ -13,6 +13,7 @@ enum ADBClientError: LocalizedError {
     case syncFailed(String)
     case disconnected
     case fileUnreadable
+    case protocolError(String)
 
     var errorDescription: String? {
         switch self {
@@ -36,6 +37,8 @@ enum ADBClientError: LocalizedError {
             return "连接已断开。"
         case .fileUnreadable:
             return "无法读取所选的 APK 文件。"
+        case .protocolError(let detail):
+            return detail
         }
     }
 }
