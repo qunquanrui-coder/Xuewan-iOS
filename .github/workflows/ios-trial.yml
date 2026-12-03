@@ -38,6 +38,7 @@ jobs:
         run: |
           xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -derivedDataPath "$RUNNER_TEMP/simulator" ONLY_ACTIVE_ARCH=YES build
           /usr/bin/ditto -c -k --keepParent \
             "$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app" \
@@ -46,12 +47,21 @@ jobs:
         run: |
           xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
             -configuration Release -destination 'generic/platform=iOS' \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
           app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/LightboxTrial.app"
           /usr/bin/plutil -lint "$app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$app/Info.plist")" = 16.0
           xcrun lipo -verify_arch arm64 "$app/LightboxTrial"
           xcrun vtool -show-build "$app/LightboxTrial"
+          if [ -d "$app/Frameworks/WebRTC.framework" ]; then
+            echo "Verified embedded WebRTC.framework"
+            xcrun lipo -verify_arch arm64 "$app/Frameworks/WebRTC.framework/WebRTC"
+          else
+            echo "::error::Expected WebRTC.framework to be embedded in LightboxTrial.app/Frameworks"
+            ls -la "$app"
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/package/Payload"
           /usr/bin/ditto "$app" "$RUNNER_TEMP/package/Payload/LightboxTrial.app"
           /usr/bin/ditto -c -k --keepParent "$RUNNER_TEMP/package/Payload" "$RUNNER_TEMP/LightboxTrial-unsigned.ipa"
@@ -214,6 +224,16 @@ jobs:
           launched = run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90, capture=True)
           pid_line = (launched.stdout.strip() if launched and launched.stdout else "launched")
           print(f"::notice::{model} ({runtime_name}) launched: {pid_line}", flush=True)
+          import time
+          time.sleep(3)
+          if ":" in pid_line:
+              pid = pid_line.split(":")[-1].strip()
+              if pid.isdigit():
+                  alive = run_step(f"{model} liveness", ["xcrun", "simctl", "spawn", udid, "kill", "-0", pid], 15, allow_fail=True)
+                  if alive and alive.returncode == 0:
+                      print(f"::notice::{model} app still running after 3s (pid={pid})", flush=True)
+                  else:
+                      print(f"::warning::{model} app exited within 3s (pid={pid})", flush=True)
           run_step(f"{model} terminate", ["xcrun", "simctl", "terminate", udid, bundle_id], 30, allow_fail=True)
           run_step(f"{model} shutdown", ["xcrun", "simctl", "shutdown", udid], 60, allow_fail=True)
           PY

@@ -24,6 +24,13 @@ struct ConnectionView: View {
                 statusSection
                 if let info = store.connectedDeviceInfo {
                     deviceInfoSection(info)
+                    Section("多屏应用与权限维护") {
+                        NavigationLink {
+                            CarAppsView(store: store)
+                        } label: {
+                            Label("进入车机应用管理与权限体检", systemImage: "square.grid.2x2.fill")
+                        }
+                    }
                 }
                 localAPKSection
             }

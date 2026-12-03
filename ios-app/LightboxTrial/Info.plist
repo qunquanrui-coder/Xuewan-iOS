@@ -62,15 +62,22 @@
             </dict>
         </dict>
     </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSBonjourServices</key>
     <array>
         <string>_adb._tcp</string>
         <string>_adb-tls-connect._tcp</string>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>使用相机扫描车机绑定二维码、热点二维码或 ADB 无线配对二维码。</string>
+    <string>使用相机扫描车机绑定二维码、行车记录仪二维码、热点二维码或 ADB 无线配对二维码。</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>发现并连接同一热点或局域网内的车机及已授权测试设备，执行 ADB 认证与 APK 安装。</string>
+    <string>发现并连接同一热点或局域网内的车机，执行 ADB 认证安装与行车记录仪本地视频传输。</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>将从车机行车记录仪下载的视频保存到 iPhone 系统相册。</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

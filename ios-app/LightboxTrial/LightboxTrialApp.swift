@@ -1,28 +1,146 @@
 import SwiftUI
 
+enum AppDestination: String, CaseIterable, Identifiable, Hashable {
+    case dashboard
+    case installer
+    case carApps
+    case dashcam
+    case remote
+    case tools
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dashboard: return "首页"
+        case .installer: return "车机安装"
+        case .carApps: return "应用管理"
+        case .dashcam: return "行车记录仪"
+        case .remote: return "灯语与远程"
+        case .tools: return "工具与日志"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .dashboard: return "car.fill"
+        case .installer: return "arrow.down.app.fill"
+        case .carApps: return "square.grid.2x2.fill"
+        case .dashcam: return "video.badge.waveform"
+        case .remote: return "sparkles"
+        case .tools: return "wrench.and.screwdriver"
+        }
+    }
+}
+
 @main
 struct LightboxTrialApp: App {
     @StateObject private var store = AppSessionStore()
-    @State private var selectedTab = 0
 
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $selectedTab) {
-                ConnectionView(store: store)
-                    .tabItem { Label("连接与安装", systemImage: "dot.radiowaves.left.and.right") }
-                    .tag(0)
-                ToolsView(store: store)
-                    .tabItem { Label("扫码与工具", systemImage: "qrcode.viewfinder") }
-                    .tag(1)
-                DiagnosticsView(store: store)
-                    .tabItem { Label("状态与日志", systemImage: "list.bullet.rectangle") }
-                    .tag(2)
+            AdaptiveRootView(store: store)
+                .tint(.teal)
+        }
+    }
+}
+
+private struct AdaptiveRootView: View {
+    @ObservedObject var store: AppSessionStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var selectedDestination: AppDestination? = .dashboard
+    @State private var compactTab: AppDestination = .dashboard
+    @State private var showCarAppsSheet = false
+
+    var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                // Unfolded iPhone Duo / iPad adaptive split workspace
+                NavigationSplitView {
+                    List(AppDestination.allCases, selection: $selectedDestination) { dest in
+                        NavigationLink(value: dest) {
+                            Label(dest.title, systemImage: dest.systemImage)
+                        }
+                    }
+                    .navigationTitle("车机连接")
+                } detail: {
+                    destinationView(selectedDestination ?? .dashboard)
+                }
+            } else {
+                // Standard iPhone / folded iPhone Duo compact 5-tab bar
+                TabView(selection: $compactTab) {
+                    DashboardView(store: store) { dest in
+                        navigateCompact(to: dest)
+                    }
+                    .tabItem { Label("首页", systemImage: "car.fill") }
+                    .tag(AppDestination.dashboard)
+
+                    ConnectionView(store: store)
+                        .tabItem { Label("安装", systemImage: "arrow.down.app.fill") }
+                        .tag(AppDestination.installer)
+
+                    DashcamView(store: store)
+                        .tabItem { Label("记录仪", systemImage: "video.badge.waveform") }
+                        .tag(AppDestination.dashcam)
+
+                    RemoteHubView(store: store)
+                        .tabItem { Label("灯语远程", systemImage: "sparkles") }
+                        .tag(AppDestination.remote)
+
+                    ToolsView(store: store)
+                        .tabItem { Label("工具日志", systemImage: "wrench.and.screwdriver") }
+                        .tag(AppDestination.tools)
+                }
+                .sheet(isPresented: $showCarAppsSheet) {
+                    NavigationStack {
+                        CarAppsView(store: store)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("关闭") { showCarAppsSheet = false }
+                                }
+                            }
+                    }
+                }
             }
-            .tint(.teal)
-            .onOpenURL { url in
-                selectedTab = 0
-                store.importCustomAPK(from: url)
+        }
+        .onOpenURL { url in
+            if horizontalSizeClass == .regular {
+                selectedDestination = .installer
+            } else {
+                compactTab = .installer
             }
+            store.importCustomAPK(from: url)
+        }
+    }
+
+    private func navigateCompact(to destination: AppDestination) {
+        if destination == .carApps {
+            showCarAppsSheet = true
+        } else {
+            compactTab = destination
+        }
+    }
+
+    @ViewBuilder
+    private func destinationView(_ destination: AppDestination) -> some View {
+        switch destination {
+        case .dashboard:
+            DashboardView(store: store) { dest in
+                selectedDestination = dest
+            }
+        case .installer:
+            ConnectionView(store: store)
+        case .carApps:
+            NavigationStack {
+                CarAppsView(store: store)
+            }
+        case .dashcam:
+            DashcamView(store: store)
+        case .remote:
+            RemoteHubView(store: store)
+        case .tools:
+            ToolsView(store: store)
         }
     }
 }

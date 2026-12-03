@@ -17,11 +17,24 @@ struct ToolsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("实时诊断日志") {
+                    NavigationLink {
+                        DiagnosticsView(store: store)
+                    } label: {
+                        HStack {
+                            Label("查看状态与运行日志", systemImage: "list.bullet.rectangle")
+                            Spacer()
+                            Text("\(store.logs.count) 条")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 qrSection
                 apkFingerprintSection
                 rsaKeySection
             }
-            .navigationTitle("扫码与工具")
+            .navigationTitle("工具与日志")
             .fileImporter(isPresented: $pickingAPK, allowedContentTypes: [.item, .data, .content], onCompletion: inspectAPK)
             .task { store.ensureIdentityLoaded() }
             .task(id: qrPhoto) { await readQR(qrPhoto) }

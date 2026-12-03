@@ -345,6 +345,135 @@ final class ADBConnection: @unchecked Sendable {
         return lines.joined(separator: "\n")
     }
 
+    /// Lists third-party apps (and uninstalled residue) for the selected Android user space.
+    func listThirdPartyApps(userId: Int) async throws -> [CarInstalledApp] {
+        let installedOut = try await runShell("pm list packages -3 --user \(userId) 2>&1", timeout: 15)
+        let allOut = (try? await runShell("pm list packages -3 -u --user \(userId) 2>&1", timeout: 15)) ?? installedOut
+        return CarAppParser.mergeThirdPartyPackages(
+            installedOutput: installedOut,
+            includingUninstalledOutput: allOut
+        )
+    }
+
+    /// Inspects installed versions, overlay permissions, and HUD accessibility status for the selected user space.
+    func inspectMaintenanceStatus(userId: Int) async throws -> CarMaintenanceStatus {
+        let lbPath = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox 2>&1", timeout: 10)) ?? ""
+        let rearPath = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox.rear 2>&1", timeout: 10)) ?? ""
+        let wallPath = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox.wallpaper 2>&1", timeout: 10)) ?? ""
+
+        let lbInstalled = lbPath.contains("package:")
+        let rearInstalled = rearPath.contains("package:")
+        let wallInstalled = wallPath.contains("package:")
+
+        let lbDump = lbInstalled ? ((try? await runShell("dumpsys package uk.xuewan.lightbox 2>&1", timeout: 15)) ?? "") : ""
+        let rearDump = rearInstalled ? ((try? await runShell("dumpsys package uk.xuewan.lightbox.rear 2>&1", timeout: 12)) ?? "") : ""
+        let wallDump = wallInstalled ? ((try? await runShell("dumpsys package uk.xuewan.lightbox.wallpaper 2>&1", timeout: 12)) ?? "") : ""
+
+        let lbVersion = CarAppParser.parseDumpsysVersion(lbDump)
+        let rearVersion = CarAppParser.parseDumpsysVersion(rearDump)
+        let wallVersion = CarAppParser.parseDumpsysVersion(wallDump)
+
+        let lbOp = lbInstalled ? ((try? await runShell("appops get --user \(userId) uk.xuewan.lightbox SYSTEM_ALERT_WINDOW 2>&1", timeout: 10)) ?? "") : ""
+        let rearOp = rearInstalled ? ((try? await runShell("appops get --user \(userId) uk.xuewan.lightbox.rear SYSTEM_ALERT_WINDOW 2>&1", timeout: 10)) ?? "") : ""
+
+        let enabledA11yRaw = (try? await runShell("settings --user \(userId) get secure enabled_accessibility_services 2>&1", timeout: 10)) ?? ""
+        let masterA11yRaw = (try? await runShell("settings --user \(userId) get secure accessibility_enabled 2>&1", timeout: 10)) ?? ""
+        let enabledServices = CarAppParser.parseEnabledAccessibilityServices(enabledA11yRaw)
+        let masterEnabled = masterA11yRaw.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+        let hudDeclared = lbDump.contains(CarMaintenanceStatus.hudServiceComponent)
+            && lbDump.contains("BIND_ACCESSIBILITY_SERVICE")
+        let hudEnabled = masterEnabled && enabledServices.contains(CarMaintenanceStatus.hudServiceComponent)
+
+        return CarMaintenanceStatus(
+            userId: userId,
+            lightboxInstalled: lbInstalled,
+            lightboxVersionName: lbVersion.versionName,
+            lightboxVersionCode: lbVersion.versionCode,
+            rearInstalled: rearInstalled,
+            rearVersionName: rearVersion.versionName,
+            wallpaperInstalled: wallInstalled,
+            wallpaperVersionName: wallVersion.versionName,
+            lightboxOverlayAllowed: CarAppParser.parseAppOpsAllowed(lbOp),
+            rearOverlayAllowed: CarAppParser.parseAppOpsAllowed(rearOp),
+            hudAccessibilityDeclared: hudDeclared,
+            hudAccessibilityEnabled: hudEnabled,
+            accessibilityMasterEnabled: masterEnabled,
+            enabledAccessibilityServices: enabledServices
+        )
+    }
+
+    /// Re-applies SYSTEM_ALERT_WINDOW and starts verified Lightbox foreground services for center or rear screen.
+    func repairLightboxPermissionsAndServices(userId: Int) async -> String {
+        var lines: [String] = []
+        let mainPath = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox 2>&1", timeout: 10)) ?? ""
+        if mainPath.contains("package:") {
+            lines.append(await configureLightboxPostInstall(userId: userId))
+        }
+        let rearPath = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox.rear 2>&1", timeout: 10)) ?? ""
+        if rearPath.contains("package:") {
+            _ = try? await runShell("appops set --user \(userId) uk.xuewan.lightbox.rear SYSTEM_ALERT_WINDOW allow 2>&1", timeout: 10)
+            let rearOp = (try? await runShell("appops get --user \(userId) uk.xuewan.lightbox.rear SYSTEM_ALERT_WINDOW 2>&1", timeout: 10)) ?? ""
+            if CarAppParser.parseAppOpsAllowed(rearOp) {
+                lines.append("吸顶屏悬浮按钮权限 SYSTEM_ALERT_WINDOW：已开启")
+                _ = try? await runShell("am start-foreground-service --user \(userId) -n uk.xuewan.lightbox.rear/uk.xuewan.lightbox.rear.FloatButtonService 2>&1", timeout: 10)
+                lines.append("已发送后排悬浮按钮服务拉起指令")
+            } else {
+                lines.append("吸顶屏悬浮按钮权限未确认开启")
+            }
+        }
+        if lines.isEmpty {
+            return "user \(userId) 中未检测到 LIGHTBOX 主程序或吸顶屏程序。"
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Safely enables LIGHTBOX HUD accessibility service additively, preserving all existing accessibility services.
+    func enableHudAccessibilityAdditively(userId: Int) async throws -> String {
+        guard (0...99).contains(userId) else {
+            throw ADBClientError.protocolError("仅支持对中控/副驾用户空间（0~99）配置 HUD 无障碍。")
+        }
+        let status = try await inspectMaintenanceStatus(userId: userId)
+        guard status.lightboxInstalled else {
+            throw ADBClientError.protocolError("user \(userId) 未安装 LIGHTBOX MAX。")
+        }
+        guard status.hudAccessibilityDeclared else {
+            throw ADBClientError.protocolError("当前已安装的 LIGHTBOX 版本未声明 HudNotificationService 无障碍组件。")
+        }
+
+        let target = CarMaintenanceStatus.hudServiceComponent
+        let merged = CarAppParser.buildAdditiveAccessibilityServices(
+            existing: status.enabledAccessibilityServices,
+            adding: target
+        )
+        let escapedMerged = merged.replacingOccurrences(of: "'", with: "'\\''")
+        _ = try await runShell("settings --user \(userId) put secure enabled_accessibility_services '\(escapedMerged)' 2>&1", timeout: 10)
+        _ = try await runShell("settings --user \(userId) put secure accessibility_enabled 1 2>&1", timeout: 10)
+
+        let verifyRaw = try await runShell("settings --user \(userId) get secure enabled_accessibility_services 2>&1", timeout: 10)
+        let verifyMaster = (try await runShell("settings --user \(userId) get secure accessibility_enabled 2>&1", timeout: 10))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let verifiedList = CarAppParser.parseEnabledAccessibilityServices(verifyRaw)
+        let preservedAll = status.enabledAccessibilityServices.allSatisfy { verifiedList.contains($0) }
+        guard preservedAll, verifiedList.contains(target), verifyMaster == "1" else {
+            throw ADBClientError.protocolError("HUD 无障碍回读校验未通过，请前往车机系统设置手动检查。")
+        }
+        return "已安全开启 HUD 通知无障碍（保留原有 \(status.enabledAccessibilityServices.count) 项服务）。"
+    }
+
+    /// Safely uninstalls a verified third-party package from the selected user space (never touches system apps).
+    func uninstallThirdPartyPackage(_ packageName: String, userId: Int) async throws -> String {
+        guard CarAppParser.isSafePackageName(packageName) else {
+            throw ADBClientError.protocolError("包名格式无效：\(packageName)")
+        }
+        let thirdPartyList = try await runShell("pm list packages -3 -u --user \(userId) 2>&1", timeout: 10)
+        let validThirdParty = Set(CarAppParser.parsePackageList(thirdPartyList))
+        guard validThirdParty.contains(packageName) else {
+            throw ADBClientError.protocolError("仅允许卸载第三方应用，系统应用受保护不可操作。")
+        }
+        let out = try await runShell("pm uninstall --user \(userId) \(packageName) 2>&1", timeout: 30)
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func configureLightboxPostInstall(userId: Int) async -> String {
         var lines: [String] = []
         let pathOut = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox 2>&1", timeout: 10)) ?? ""

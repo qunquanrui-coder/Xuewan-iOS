@@ -66,12 +66,39 @@ final class AppSessionStore: ObservableObject {
     @Published var keyFingerprint: String = "首次连接车机或查看本页时自动生成"
     @Published var keyPersisted = false
 
+    // Phase 2: Dashcam LAN downloader state
+    @Published var dashcamEndpoint: DashcamLanEndpoint?
+    @Published var dashcamVideos: [DashcamVideoItem] = []
+    @Published var isLoadingDashcam = false
+    @Published var dashcamStatus: String?
+    @Published var dashcamError: String?
+    @Published var dashcamDownloadingId: String?
+    @Published var dashcamDownloadProgress: Double = 0
+    @Published var dashcamDownloadStatus: String?
+
+    // Phase 2: Vehicle Binding & Remote Hub state
+    @Published var boundVehicle: BoundVehicle?
+    @Published var isSyncingVehicle = false
+    @Published var vehicleBindingStatus: String?
+    @Published var vehicleBindingError = false
+    @Published var remoteHubTab: Int = 0
+
+    // Phase 2: Car ADB App Manager & Maintenance state
+    @Published var carThirdPartyApps: [CarInstalledApp] = []
+    @Published var carMaintenanceStatus: CarMaintenanceStatus?
+    @Published var carMaintenanceNote: String?
+    @Published var isRefreshingCarApps = false
+
+    let vehicleControl = VehicleControlClient()
+    let remoteView = RemoteViewClient()
+
     private var identity: ADBKeyStore.Identity?
     private var loadingIdentity = false
     private var activeConnection: ADBConnection?
     private var scanTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
+    private var dashcamDownloadTask: Task<Void, Never>?
     private let discovery = DeviceDiscovery()
 
     private static let timeFormatter: DateFormatter = {
@@ -84,6 +111,7 @@ final class AppSessionStore: ObservableObject {
         self.host = UserDefaults.standard.string(forKey: "last_adb_host") ?? ""
         self.port = UserDefaults.standard.string(forKey: "last_adb_port") ?? "5555"
         self.localWiFiIP = DeviceDiscovery.currentWiFiIPv4()
+        self.boundVehicle = MobileSecureKeychain.shared.loadBoundVehicle()
         LocalInspection.ensureDocumentsFolderVisible()
         reloadCachedOfficialAPKs()
     }
@@ -613,6 +641,331 @@ final class AppSessionStore: ObservableObject {
                 self.installStatus = "安装失败：\(error.localizedDescription)"
                 self.installOutput = error.localizedDescription
                 self.appendLog("APK 安装失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    // MARK: - Universal QR Router
+
+    func handleUniversalQRCode(_ rawCode: String, onNavigate: ((AppDestination) -> Void)? = nil) {
+        if let pairing = VehiclePairingTicket.parse(qrString: rawCode) {
+            appendLog("识别到车机绑定二维码（v\(pairing.version)），正在确认安全绑定…")
+            confirmVehiclePairing(ticket: pairing.ticket)
+            onNavigate?(.dashboard)
+            return
+        }
+        if let dashcam = DashcamLanEndpoint.parse(qrString: rawCode) {
+            dashcamEndpoint = dashcam
+            dashcamError = nil
+            dashcamStatus = "已识别记录仪地址 \(dashcam.host):\(dashcam.port)，正在读取视频列表…"
+            appendLog("识别到行车记录仪二维码：\(dashcam.host):\(dashcam.port)")
+            onNavigate?(.dashcam)
+            refreshDashcamVideos()
+            return
+        }
+        let parsed = QRPayload.parse(rawCode)
+        lastQRPayload = parsed
+        appendLog("扫码识别到\(parsed.kindTitle)：\(rawCode.prefix(80))")
+        onNavigate?(.tools)
+    }
+
+    // MARK: - Dashcam LAN Video Downloader
+
+    func handleDashcamQRCode(_ rawCode: String) {
+        guard let endpoint = DashcamLanEndpoint.parse(qrString: rawCode) else {
+            dashcamError = "这不是行车记录仪连接二维码，请扫描车机 LIGHTBOX MAX → 手车互联 → 行车记录仪中显示的二维码。"
+            dashcamStatus = dashcamError
+            appendLog("记录仪扫码失败：非有效记录仪二维码。", isError: true)
+            return
+        }
+        dashcamEndpoint = endpoint
+        dashcamError = nil
+        dashcamStatus = "已识别车机记录仪 \(endpoint.host):\(endpoint.port)，正在读取列表…"
+        appendLog("已识别行车记录仪地址：\(endpoint.host):\(endpoint.port)")
+        refreshDashcamVideos()
+    }
+
+    func connectDashcamManual(_ address: String) {
+        guard let endpoint = DashcamLanEndpoint.parseManual(address) else {
+            dashcamError = "请输入有效的车机热点/局域网私有 IP 地址与端口（如 192.168.43.1:18080）。"
+            dashcamStatus = dashcamError
+            return
+        }
+        dashcamEndpoint = endpoint
+        dashcamError = nil
+        dashcamStatus = "正在连接 \(endpoint.host):\(endpoint.port)…"
+        appendLog("手动连接行车记录仪：\(endpoint.host):\(endpoint.port)")
+        refreshDashcamVideos()
+    }
+
+    func refreshDashcamVideos() {
+        guard let endpoint = dashcamEndpoint, !isLoadingDashcam else { return }
+        isLoadingDashcam = true
+        dashcamError = nil
+        dashcamStatus = "正在从 \(endpoint.host):\(endpoint.port) 读取录像列表…"
+
+        Task {
+            defer { isLoadingDashcam = false }
+            do {
+                let list = try await DashcamClient.shared.fetchVideos(endpoint: endpoint)
+                self.dashcamVideos = list
+                self.dashcamStatus = "已读取 \(list.count) 个车机录像文件。"
+                self.appendLog("行车记录仪列表刷新成功：共 \(list.count) 个视频。")
+            } catch {
+                self.dashcamError = error.localizedDescription
+                self.dashcamStatus = "读取失败：\(error.localizedDescription)"
+                self.appendLog("行车记录仪列表读取失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func isDashcamVideoSaved(_ video: DashcamVideoItem) -> Bool {
+        guard let endpoint = dashcamEndpoint else { return false }
+        return DashcamClient.shared.isVideoSaved(endpoint: endpoint, video: video)
+    }
+
+    func downloadDashcamVideo(_ video: DashcamVideoItem) {
+        guard let endpoint = dashcamEndpoint, dashcamDownloadingId == nil else { return }
+        dashcamDownloadingId = video.id
+        dashcamDownloadProgress = 0
+        dashcamDownloadStatus = "正在下载 \(video.name)…"
+        UIApplication.shared.isIdleTimerDisabled = true
+        appendLog("开始下载记录仪视频到系统相册：\(video.name)")
+
+        dashcamDownloadTask = Task {
+            defer {
+                dashcamDownloadingId = nil
+                dashcamDownloadTask = nil
+                if !isInstalling && downloadingKind == nil {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+            }
+            do {
+                try await DashcamClient.shared.downloadAndSaveToPhotos(endpoint: endpoint, video: video) { [weak self] written, total in
+                    Task { @MainActor in
+                        guard let self, total > 0 else { return }
+                        self.dashcamDownloadProgress = Double(written) / Double(total)
+                        self.dashcamDownloadStatus = String(
+                            format: "正在下载 %@：%.1f%%（%@ / %@）",
+                            video.name,
+                            self.dashcamDownloadProgress * 100,
+                            ByteCountFormatter.string(fromByteCount: written, countStyle: .file),
+                            ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                        )
+                    }
+                }
+                self.dashcamDownloadProgress = 1.0
+                self.dashcamStatus = "「\(video.name)」已保存到 iPhone 系统相册。"
+                self.dashcamError = nil
+                self.appendLog("行车记录仪视频已保存到系统相册：\(video.name)")
+            } catch is CancellationError {
+                self.dashcamStatus = "已取消视频下载。"
+                self.appendLog("已取消下载记录仪视频：\(video.name)")
+            } catch {
+                self.dashcamError = error.localizedDescription
+                self.dashcamStatus = "下载或保存失败：\(error.localizedDescription)"
+                self.appendLog("记录仪视频保存失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func cancelDashcamDownload() {
+        dashcamDownloadTask?.cancel()
+    }
+
+    // MARK: - Vehicle Binding, Light Show Control & Remote View
+
+    func confirmVehiclePairing(ticket: String) {
+        guard !isSyncingVehicle else { return }
+        isSyncingVehicle = true
+        vehicleBindingError = false
+        vehicleBindingStatus = "正在向 api.xuewan.uk 确认车辆安全绑定…"
+
+        Task {
+            defer { isSyncingVehicle = false }
+            do {
+                let bound = try await MobileAPIClient.shared.confirmPairing(ticket: ticket)
+                self.boundVehicle = bound
+                self.vehicleBindingError = false
+                self.vehicleBindingStatus = "\(bound.vehicleName) 已绑定到本手机，正在同步版本信息…"
+                self.appendLog("车辆绑定成功：\(bound.vehicleName)（\(bound.bindingId)）")
+                if let synced = try? await MobileAPIClient.shared.syncBoundVehicle(bound) {
+                    self.boundVehicle = synced
+                    self.vehicleBindingStatus = synced.lightboxUpdateAvailable
+                        ? "\(synced.vehicleName) 已绑定 · 发现车机新版本 v\(synced.lightboxLatestVersion)"
+                        : "\(synced.vehicleName) 已绑定（车机 \(synced.lightboxVersion.isEmpty ? "版本已同步" : "v" + synced.lightboxVersion)）"
+                } else {
+                    self.vehicleBindingStatus = "\(bound.vehicleName) 已绑定到本手机。"
+                }
+            } catch {
+                self.vehicleBindingError = true
+                self.vehicleBindingStatus = "绑定失败：\(error.localizedDescription)"
+                self.appendLog("车辆绑定失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func syncBoundVehicleStatus() {
+        guard let current = boundVehicle, !isSyncingVehicle else { return }
+        isSyncingVehicle = true
+        vehicleBindingError = false
+        vehicleBindingStatus = "正在同步车辆信息与车机版本…"
+
+        Task {
+            defer { isSyncingVehicle = false }
+            do {
+                let updated = try await MobileAPIClient.shared.syncBoundVehicle(current)
+                self.boundVehicle = updated
+                self.vehicleBindingError = false
+                self.vehicleBindingStatus = updated.lightboxUpdateAvailable
+                    ? "已同步：车机有新版本 v\(updated.lightboxLatestVersion) 可更新。"
+                    : "已同步：\(updated.vehicleName) 状态正常。"
+                self.appendLog("车辆状态已同步：\(updated.vehicleName)，车机版本 \(updated.lightboxVersion)")
+            } catch let apiError as MobileAPIError where apiError.httpStatus == 404 {
+                MobileSecureKeychain.shared.saveBoundVehicle(nil)
+                self.boundVehicle = nil
+                self.vehicleControl.disconnect(sendBye: false)
+                self.remoteView.stop(reason: "UNBOUND", sendBye: false)
+                self.vehicleBindingError = true
+                self.vehicleBindingStatus = "这台手机已被车机移除绑定，请重新扫码绑定。"
+                self.appendLog("车辆绑定已被移除（404）。", isError: true)
+            } catch {
+                self.vehicleBindingError = true
+                self.vehicleBindingStatus = "同步失败：\(error.localizedDescription)"
+                self.appendLog("同步车辆状态失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func unbindCurrentVehicle() {
+        guard let current = boundVehicle, !isSyncingVehicle else { return }
+        isSyncingVehicle = true
+        vehicleBindingError = false
+        vehicleBindingStatus = "正在解除本机绑定…"
+        vehicleControl.disconnect()
+        remoteView.stop(reason: "UNBIND")
+
+        Task {
+            defer { isSyncingVehicle = false }
+            do {
+                try await MobileAPIClient.shared.unbindVehicle(current)
+                self.boundVehicle = nil
+                self.vehicleBindingError = false
+                self.vehicleBindingStatus = "已解除与「\(current.vehicleName)」的绑定。"
+                self.appendLog("已解除车辆绑定：\(current.vehicleName)")
+            } catch {
+                self.vehicleBindingError = true
+                self.vehicleBindingStatus = "解绑失败：\(error.localizedDescription)"
+                self.appendLog("解绑失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func connectVehicleControl() {
+        guard let vehicle = boundVehicle else { return }
+        vehicleControl.connect(bindingId: vehicle.bindingId) { [weak self] msg, isErr in
+            self?.appendLog(msg, isError: isErr)
+        }
+    }
+
+    func startRemoteView() {
+        guard let vehicle = boundVehicle else { return }
+        remoteView.start(bindingId: vehicle.bindingId, quality: remoteView.selectedQuality) { [weak self] msg, isErr in
+            self?.appendLog(msg, isError: isErr)
+        }
+    }
+
+    // MARK: - Car ADB App Manager & Permission Maintenance
+
+    func refreshCarAppsAndHealth() {
+        guard !isRefreshingCarApps else { return }
+        guard activeConnection != nil || endpoint != nil else { return }
+        let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
+        isRefreshingCarApps = true
+        carMaintenanceNote = "正在读取 user \(userId) 应用与权限状态…"
+        appendLog("开始扫描车机 user \(userId) 第三方应用与权限状态…")
+
+        Task {
+            defer { isRefreshingCarApps = false }
+            do {
+                let conn = try await ensureActiveConnection()
+                let apps = try await conn.listThirdPartyApps(userId: userId)
+                let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                self.carThirdPartyApps = apps
+                self.carMaintenanceStatus = health
+                self.carMaintenanceNote = "共检测到 \(apps.count) 个第三方应用记录（user \(userId)）。"
+                self.appendLog("user \(userId) 应用体检完成：\(apps.count) 个应用，MAX 悬浮窗=\(health.lightboxOverlayAllowed)，HUD 无障碍=\(health.hudAccessibilityEnabled)。")
+            } catch {
+                self.carMaintenanceNote = "读取失败：\(error.localizedDescription)"
+                self.appendLog("车机应用体检失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func repairCarLightboxPermissions() {
+        guard !isRefreshingCarApps else { return }
+        let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
+        isRefreshingCarApps = true
+        carMaintenanceNote = "正在修复 user \(userId) 悬浮窗权限并拉起服务…"
+
+        Task {
+            defer { isRefreshingCarApps = false }
+            do {
+                let conn = try await ensureActiveConnection()
+                let summary = await conn.repairLightboxPermissionsAndServices(userId: userId)
+                let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                self.carMaintenanceStatus = health
+                self.carMaintenanceNote = summary
+                self.appendLog("权限修复完成：\n\(summary)")
+            } catch {
+                self.carMaintenanceNote = "权限修复失败：\(error.localizedDescription)"
+                self.appendLog("权限修复失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func enableCarHudAccessibility() {
+        guard !isRefreshingCarApps else { return }
+        let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
+        isRefreshingCarApps = true
+        carMaintenanceNote = "正在安全增量开启 user \(userId) HUD 通知无障碍…"
+
+        Task {
+            defer { isRefreshingCarApps = false }
+            do {
+                let conn = try await ensureActiveConnection()
+                let summary = try await conn.enableHudAccessibilityAdditively(userId: userId)
+                let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                self.carMaintenanceStatus = health
+                self.carMaintenanceNote = summary
+                self.appendLog(summary)
+            } catch {
+                self.carMaintenanceNote = "HUD 无障碍开启失败：\(error.localizedDescription)"
+                self.appendLog("HUD 无障碍开启失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func uninstallThirdPartyApp(_ app: CarInstalledApp) {
+        guard !isRefreshingCarApps else { return }
+        let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
+        isRefreshingCarApps = true
+        carMaintenanceNote = "正在从 user \(userId) 卸载 \(app.packageName)…"
+
+        Task {
+            defer { isRefreshingCarApps = false }
+            do {
+                let conn = try await ensureActiveConnection()
+                let out = try await conn.uninstallThirdPartyPackage(app.packageName, userId: userId)
+                self.carMaintenanceNote = "卸载结果（\(app.packageName)）：\(out.isEmpty ? "已执行" : out)"
+                self.appendLog("卸载 \(app.packageName)（user \(userId)）：\(out)")
+                let apps = try await conn.listThirdPartyApps(userId: userId)
+                let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                self.carThirdPartyApps = apps
+                self.carMaintenanceStatus = health
+            } catch {
+                self.carMaintenanceNote = "卸载失败：\(error.localizedDescription)"
+                self.appendLog("卸载 \(app.packageName) 失败：\(error.localizedDescription)", isError: true)
             }
         }
     }

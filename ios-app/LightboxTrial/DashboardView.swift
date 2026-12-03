@@ -1,0 +1,330 @@
+import SwiftUI
+
+struct DashboardView: View {
+    @ObservedObject var store: AppSessionStore
+    let onNavigate: (AppDestination) -> Void
+
+    @State private var showScanner = false
+    @State private var showUnbindConfirm = false
+
+    private let gridColumns = [
+        GridItem(.adaptive(minimum: 155), spacing: 12)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    vehicleHeroCard
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("快捷入口")
+                            .font(.headline)
+                            .padding(.horizontal, 4)
+
+                        LazyVGrid(columns: gridColumns, spacing: 12) {
+                            QuickActionCard(
+                                title: "车机安装",
+                                subtitle: adbSubtitle,
+                                systemImage: "arrow.down.app.fill",
+                                accent: .teal
+                            ) {
+                                onNavigate(.installer)
+                            }
+
+                            QuickActionCard(
+                                title: "行车记录仪",
+                                subtitle: store.dashcamEndpoint == nil ? "热点扫码下载到相册" : "已连 \(store.dashcamEndpoint!.host)",
+                                systemImage: "video.badge.waveform.fill",
+                                accent: .blue
+                            ) {
+                                onNavigate(.dashcam)
+                            }
+
+                            QuickActionCard(
+                                title: "远程灯语",
+                                subtitle: store.boundVehicle == nil ? "绑定车辆后可用" : "灯语库与车辆控制",
+                                systemImage: "sparkles",
+                                accent: .indigo
+                            ) {
+                                store.remoteHubTab = 0
+                                onNavigate(.remote)
+                            }
+
+                            QuickActionCard(
+                                title: "远程查看",
+                                subtitle: store.boundVehicle == nil ? "绑定车辆后可用" : "WebRTC 实时视角",
+                                systemImage: "video.fill",
+                                accent: .orange
+                            ) {
+                                store.remoteHubTab = 1
+                                onNavigate(.remote)
+                            }
+
+                            QuickActionCard(
+                                title: "车机应用管理",
+                                subtitle: "多屏应用体检与权限",
+                                systemImage: "square.grid.2x2.fill",
+                                accent: .purple
+                            ) {
+                                onNavigate(.carApps)
+                            }
+
+                            QuickActionCard(
+                                title: "诊断与工具",
+                                subtitle: "扫码、SHA-256 与日志",
+                                systemImage: "wrench.and.screwdriver.fill",
+                                accent: .gray
+                            ) {
+                                onNavigate(.tools)
+                            }
+                        }
+                    }
+
+                    adbStatusSummaryCard
+                }
+                .padding()
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("车机连接")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("扫一扫", systemImage: "qrcode.viewfinder")
+                    }
+                }
+            }
+            .sheet(isPresented: $showScanner) {
+                QRScannerSheet { code in
+                    store.handleUniversalQRCode(code, onNavigate: onNavigate)
+                }
+            }
+            .confirmationDialog(
+                "确认解除本机与该车辆的绑定？",
+                isPresented: $showUnbindConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("解除绑定", role: .destructive) {
+                    store.unbindCurrentVehicle()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("解绑后将断开远程灯语与远程查看，可随时在车机重新扫码绑定。")
+            }
+        }
+    }
+
+    private var vehicleHeroCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: store.boundVehicle == nil ? "car.badge.gearshape" : "car.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(
+                        LinearGradient(
+                            colors: store.boundVehicle == nil ? [.gray, .teal] : [.teal, .blue],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 14)
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    if let vehicle = store.boundVehicle {
+                        HStack(spacing: 6) {
+                            Text(vehicle.vehicleName)
+                                .font(.title3.weight(.bold))
+                            Text("已绑定")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.16), in: Capsule())
+                                .foregroundStyle(.green)
+                        }
+                        if !vehicle.lightboxVersion.isEmpty {
+                            Text("车机 LIGHTBOX MAX：v\(vehicle.lightboxVersion)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("绑定 ID：\(vehicle.bindingId.prefix(12))…")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("尚未绑定车辆")
+                            .font(.title3.weight(.bold))
+                        Text("扫描车机 LIGHTBOX MAX 中的绑定二维码，解锁车辆状态、远程灯语与远程查看")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+
+            if let vehicle = store.boundVehicle, vehicle.lightboxUpdateAvailable {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("车机 LIGHTBOX MAX 有新版本 v\(vehicle.lightboxLatestVersion)")
+                            .font(.caption.weight(.semibold))
+                        if !vehicle.lightboxLatestNotes.isEmpty {
+                            Text(vehicle.lightboxLatestNotes)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                    Button("去更新") {
+                        onNavigate(.installer)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            if let msg = store.vehicleBindingStatus {
+                Text(msg)
+                    .font(.caption)
+                    .foregroundStyle(store.vehicleBindingError ? .red : .secondary)
+            }
+
+            HStack(spacing: 10) {
+                if store.boundVehicle != nil {
+                    Button {
+                        store.syncBoundVehicleStatus()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if store.isSyncingVehicle {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            Text("同步车辆状态")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.teal)
+                    .disabled(store.isSyncingVehicle)
+
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("重扫", systemImage: "qrcode")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button(role: .destructive) {
+                        showUnbindConfirm = true
+                    } label: {
+                        Text("解绑")
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        showScanner = true
+                    } label: {
+                        HStack {
+                            if store.isSyncingVehicle {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "qrcode.viewfinder")
+                            }
+                            Text(store.isSyncingVehicle ? "正在绑定车辆…" : "扫码绑定车辆 / 记录仪")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.teal)
+                    .disabled(store.isSyncingVehicle)
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var adbStatusSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("车机热点 ADB 通道", systemImage: "wifi")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(adbBadgeText)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(store.connectedDeviceInfo == nil ? .secondary : .green)
+            }
+            if let info = store.connectedDeviceInfo {
+                Text("\(info.manufacturer) \(info.model) · Android \(info.androidVersion) · 当前目标 user \(store.selectedUserId)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("连接车机热点后，在「车机安装」中即可一键拉取官方包、推送自定义 APK 或管理各屏应用。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var adbSubtitle: String {
+        if let info = store.connectedDeviceInfo {
+            return "已连 \(info.model)"
+        }
+        return "官方 OTA 与自定义 APK"
+    }
+
+    private var adbBadgeText: String {
+        switch store.connectionState {
+        case .connected: return "已连接"
+        case .connecting: return "连接中…"
+        case .failed: return "连接失败"
+        case .disconnected: return "未连接"
+        }
+    }
+}
+
+private struct QuickActionCard: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let accent: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+}

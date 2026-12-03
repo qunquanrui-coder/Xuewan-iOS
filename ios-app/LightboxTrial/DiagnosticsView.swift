@@ -5,16 +5,16 @@ struct DiagnosticsView: View {
     @ObservedObject var store: AppSessionStore
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("移植进度与实车核验清单") {
+        List {
+                Section("移植进度与实车核验清单（v0.4.0）") {
                     statusRow("官方 OTA 接口下载、本地缓存与 SHA-256 校验", done: true)
-                    statusRow("局域网 / 热点 ADB 发现与连接", done: true)
-                    statusRow("ADB RSA-2048 认证握手（触发车机授权）", done: true)
-                    statusRow("领克 900 多屏空间安装（user 12 / 13 / 100）与悬浮窗配权", done: true)
-                    statusRow("相机实时扫码与热点/配对二维码解析", done: true)
-                    statusRow("领克 900 2.5.0.0 实车安装与授权实测", done: false)
-                    statusRow("绑定后远程查看（WebRTC）/ 记录仪 / 灯语接口", done: false)
+                    statusRow("局域网 / 热点 ADB 发现、RSA-2048 认证与流式安装（实车通过）", done: true)
+                    statusRow("领克 900 多屏空间（user 12 / 13 / 100）安装、彻底卸载与权限体检", done: true)
+                    statusRow("行车记录仪热点扫码直连、在线预览与保存到系统相册", done: true)
+                    statusRow("车辆安全扫码绑定、车机版本状态同步与多端解绑", done: true)
+                    statusRow("远程灯语库浏览、播放/停止与车机状态同步（/rtc-v2 control）", done: true)
+                    statusRow("远程查看 WebRTC 实时视频流与多镜头切换（/rtc-v2 view）", done: true)
+                    statusRow("标准 iPhone 与 iPhone Duo 自适应分栏布局", done: true)
                 }
 
                 Section {
@@ -57,7 +57,6 @@ struct DiagnosticsView: View {
                     .disabled(store.logs.isEmpty)
                 }
             }
-        }
     }
 
     private func statusRow(_ title: String, done: Bool) -> some View {
