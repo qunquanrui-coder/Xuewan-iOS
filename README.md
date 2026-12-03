@@ -9,7 +9,7 @@
 | [reverse-analysis](reverse-analysis/sample-3.6.7.json) | Python 检查脚本、依赖清单和可重复生成的样本记录 |
 | [docs](docs/protocol-analysis.md) | 协议证据、[Reverse-Skill 工具链审查](docs/reverse-skill.md)及 [iOS 可行性记录](docs/feasibility.md) |
 | [protocol-verifier](protocol-verifier/README.md) | 独立的本机 ADB 首包验证程序和测试 |
-| [ios-app](ios-app/README.md) | iOS 开发状态 |
+| [ios-app](ios-app/README.md) | SwiftUI 试用版、Xcode 工程和 iOS 构建说明 |
 | [tests](tests/emulator-3.6.7.md) | Android 模拟器对照实验、页面截图及 [APK 静态检查](tests/phase-1.md) |
 | build | 后续构建产物目录 |
 
