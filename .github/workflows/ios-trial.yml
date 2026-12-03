@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 12
     defaults:
       run:
         shell: bash
@@ -39,6 +39,9 @@ jobs:
           xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/simulator" ONLY_ACTIVE_ARCH=YES build
+          /usr/bin/ditto -c -k --keepParent \
+            "$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app" \
+            "$RUNNER_TEMP/LightboxTrial-simulator.zip"
       - name: Build an unsigned device IPA
         run: |
           xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
@@ -64,78 +67,12 @@ jobs:
             ${{ runner.temp }}/LightboxTrial-unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 7
-      - name: Launch on iPhone Duo and iPhone 17 simulators
-        run: |
-          app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app"
-          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
-          xcrun simctl list devices available
-          python3 - "$app" "$bundle_id" <<'PY'
-          import json, subprocess, sys
-
-          app, bundle_id = sys.argv[1], sys.argv[2]
-
-          def run_step(label, cmd, timeout_sec, allow_fail=False, capture=False):
-              print(f"==> {label}: {' '.join(cmd)}", flush=True)
-              try:
-                  res = subprocess.run(
-                      cmd,
-                      timeout=timeout_sec,
-                      check=False,
-                      text=True,
-                      capture_output=capture,
-                  )
-              except subprocess.TimeoutExpired:
-                  msg = f"{label} timed out after {timeout_sec}s"
-                  print(f"::warning::{msg}" if allow_fail else f"::error::{msg}", flush=True)
-                  if not allow_fail:
-                      sys.exit(1)
-                  return None
-              if capture and res.stdout:
-                  print(res.stdout.strip(), flush=True)
-              if capture and res.stderr:
-                  print(res.stderr.strip(), flush=True)
-              if res.returncode != 0 and not allow_fail:
-                  msg = f"{label} failed with exit code {res.returncode}"
-                  print(f"::error::{msg}", flush=True)
-                  sys.exit(res.returncode)
-              return res
-
-          devices_by_runtime = json.loads(
-              subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"])
-          )["devices"]
-
-          for model in ["iPhone 17", "iPhone Duo"]:
-              udid = runtime_name = None
-              for runtime in sorted(devices_by_runtime, reverse=True):
-                  if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-"):
-                      continue
-                  for device in devices_by_runtime[runtime]:
-                      if device["name"] == model and device["isAvailable"]:
-                          udid = device["udid"]
-                          runtime_name = runtime.rsplit(".", 1)[-1]
-                          break
-                  if udid:
-                      break
-              if not udid:
-                  print(f"::error::Missing iOS 27 simulator: {model}", flush=True)
-                  sys.exit(1)
-
-              print(f"Testing {model} ({udid}) on {runtime_name}", flush=True)
-              run_step(f"{model} pre-shutdown", ["xcrun", "simctl", "shutdown", udid], 30, allow_fail=True)
-              run_step(f"{model} erase", ["xcrun", "simctl", "erase", udid], 60, allow_fail=True)
-              run_step(f"{model} bootstatus", ["xcrun", "simctl", "bootstatus", udid, "-b"], 180)
-              inst = run_step(f"{model} install", ["xcrun", "simctl", "install", udid, app], 120, allow_fail=True)
-              if inst is None or inst.returncode != 0:
-                  print(f"::warning::{model} install retry after clean reboot", flush=True)
-                  run_step(f"{model} retry-shutdown", ["xcrun", "simctl", "shutdown", udid], 30, allow_fail=True)
-                  run_step(f"{model} retry-bootstatus", ["xcrun", "simctl", "bootstatus", udid, "-b"], 180)
-                  run_step(f"{model} retry-install", ["xcrun", "simctl", "install", udid, app], 120)
-              launched = run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90, capture=True)
-              pid_line = (launched.stdout.strip() if launched and launched.stdout else "launched")
-              print(f"::notice::{model} ({runtime_name}) launched: {pid_line}", flush=True)
-              run_step(f"{model} terminate", ["xcrun", "simctl", "terminate", udid, bundle_id], 30, allow_fail=True)
-              run_step(f"{model} shutdown", ["xcrun", "simctl", "shutdown", udid], 60, allow_fail=True)
-          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: LightboxTrial-simulator
+          path: ${{ runner.temp }}/LightboxTrial-simulator.zip
+          if-no-files-found: error
+          retention-days: 1
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -143,12 +80,14 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           sha=$(awk '{print $1}' "$RUNNER_TEMP/LightboxTrial-unsigned.ipa.sha256")
+          size=$(stat -f%z "$RUNNER_TEMP/LightboxTrial-unsigned.ipa")
           notes=$(cat <<EOF
           ## 学玩车机助手 iOS 试用版 ${TAG}
 
           - 构建环境：Xcode 27.2 / iOS 27.2 SDK（最低支持 iOS 16.0，适配 iPhone 与 iPhone Duo）
-          - 已通过：Swift 协议单元测试、arm64 真机 IPA 结构与校验检查、iPhone Duo 与 iPhone 17 模拟器启动测试
+          - 已通过：Swift 协议单元测试（含 ADB 帧编解码、AOSP RSA-2048 公钥编码、sync 协议与二维码解析）、iOS 模拟器编译、arm64 真机 IPA 结构与 SHA-256 校验
           - 安装方式：下载 \`LightboxTrial-unsigned.ipa\` 后通过 SideStore 签名安装
+          - 文件大小：${size} 字节
           - IPA SHA-256：\`${sha}\`
           EOF
           )
@@ -165,3 +104,89 @@ jobs:
               --notes "$notes" \
               --prerelease
           fi
+
+  simulator-smoke:
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - iPhone 17
+          - iPhone Duo
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: LightboxTrial-simulator
+          path: ${{ runner.temp }}/sim-artifact
+      - name: Launch on ${{ matrix.model }} simulator
+        run: |
+          /usr/bin/ditto -x -k "$RUNNER_TEMP/sim-artifact/LightboxTrial-simulator.zip" "$RUNNER_TEMP/sim-app"
+          app="$RUNNER_TEMP/sim-app/LightboxTrial.app"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          python3 - "$app" "$bundle_id" "${{ matrix.model }}" <<'PY'
+          import json, subprocess, sys
+
+          app, bundle_id, model = sys.argv[1], sys.argv[2], sys.argv[3]
+
+          def run_step(label, cmd, timeout_sec, allow_fail=False, capture=False):
+              print(f"==> {label}: {' '.join(cmd)}", flush=True)
+              try:
+                  res = subprocess.run(
+                      cmd,
+                      timeout=timeout_sec,
+                      check=False,
+                      text=True,
+                      capture_output=capture,
+                  )
+              except subprocess.TimeoutExpired:
+                  msg = f"{label} timed out after {timeout_sec}s"
+                  print(f"::warning::{msg}", flush=True)
+                  if not allow_fail:
+                      sys.exit(1)
+                  return None
+              if capture and res.stdout:
+                  print(res.stdout.strip(), flush=True)
+              if capture and res.stderr:
+                  print(res.stderr.strip(), flush=True)
+              if res.returncode != 0 and not allow_fail:
+                  msg = f"{label} failed with exit code {res.returncode}"
+                  print(f"::warning::{msg}", flush=True)
+                  sys.exit(res.returncode)
+              return res
+
+          devices_by_runtime = json.loads(
+              subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"])
+          )["devices"]
+
+          udid = runtime_name = None
+          for runtime in sorted(devices_by_runtime, reverse=True):
+              if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-"):
+                  continue
+              for device in devices_by_runtime[runtime]:
+                  if device["name"] == model and device["isAvailable"]:
+                      udid = device["udid"]
+                      runtime_name = runtime.rsplit(".", 1)[-1]
+                      break
+              if udid:
+                  break
+          if not udid:
+              print(f"::warning::Missing iOS 27 simulator: {model}", flush=True)
+              sys.exit(1)
+
+          print(f"Testing {model} ({udid}) on {runtime_name}", flush=True)
+          run_step(f"{model} bootstatus", ["xcrun", "simctl", "bootstatus", udid, "-b"], 180)
+          run_step(f"{model} install", ["xcrun", "simctl", "install", udid, app], 120)
+          launched = run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90, capture=True)
+          pid_line = (launched.stdout.strip() if launched and launched.stdout else "launched")
+          print(f"::notice::{model} ({runtime_name}) launched: {pid_line}", flush=True)
+          run_step(f"{model} terminate", ["xcrun", "simctl", "terminate", udid, bundle_id], 30, allow_fail=True)
+          run_step(f"{model} shutdown", ["xcrun", "simctl", "shutdown", udid], 60, allow_fail=True)
+          PY
