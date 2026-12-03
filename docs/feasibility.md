@@ -4,6 +4,8 @@
 
 目标固件为领克 900 的 `900 2.5.0.0`。模拟器测试已确认 Android 手机端以 ADB 发现和识别设备。进入安装功能开发还需要在目标固件或厂商支持的测试环境中核实第三方客户端的授权方式、文件传输和允许安装的范围。[动态测试记录](../tests/emulator-3.6.7.md) · [固件核查记录](protocol-analysis.md#领克-900-2500)
 
+独立的本机验证程序已收到 Android 15 模拟器的标准 ADB 连接响应，并通过认证请求和 TLS 升级请求的停止测试。发布方已列出中控版本 3.7.0 / build 118，当前公开下载入口尚未提供可独立核验的中控原包。[独立协议程序与测试](../protocol-verifier/README.md) · [中控包获取记录](../car-original/README.md)
+
 SideStore 可以用于分发签名后的 iOS 客户端，车机端是否允许安装取决于车机的授权和安装策略。[SideStore 文档](https://docs.sidestore.io/docs/intro)
 
 ## 开源代码初筛

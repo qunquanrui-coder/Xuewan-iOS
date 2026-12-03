@@ -1,4 +1,6 @@
 /android-original/*.apk
+/car-original/*.apk
+/.toolchain/
 /build/*
 !/build/.gitkeep
 __pycache__/

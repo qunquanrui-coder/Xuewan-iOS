@@ -1,0 +1,6 @@
+{
+  "outcome": "connect-response",
+  "reply": "CNXN",
+  "payload_bytes": 390,
+  "version": "0x01000001"
+}
