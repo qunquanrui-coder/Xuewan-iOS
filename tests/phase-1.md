@@ -31,4 +31,4 @@ Signer #1 key size (bits): 2048
 
 静态报告的 `signing_data_present.v1` 表示有 JAR 签名数据。上面的 apksigner 结果是在其默认设置和 APK 所支持平台区间内得出。发版文件的一致性由发布方公布的文件哈希另行核对。
 
-本次测试覆盖静态检查。Android App 运行、座舱台架、实车授权与安装、Xcode 编译和 SideStore 安装均待验证。
+本轮覆盖静态检查。Android App 的运行与设备发现另有[模拟器测试记录](emulator-3.6.7.md)。座舱台架、实车授权与安装、Xcode 编译和 SideStore 安装均待验证。

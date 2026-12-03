@@ -1,6 +1,6 @@
 # 学玩车机安装助手 iOS 移植
 
-研究对象是领克 900 的 LIGHTBOX 手机端安装流程。当前完成了 Android 样本校验、外层代码静态分析和 iOS 依赖初筛。目标固件的授权安装接口还有待确认。
+研究对象是领克 900 的 LIGHTBOX 手机端安装流程。已完成 APK 静态检查和 Android 模拟器对照实验，确认 3.6.7 手机端在测试环境中以 ADB 发现和识别设备。目标固件的授权、上传和安装流程还有待确认。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -8,7 +8,7 @@
 | [reverse-analysis](reverse-analysis/sample-3.6.7.json) | Python 检查脚本、依赖清单和可重复生成的样本记录 |
 | [docs](docs/protocol-analysis.md) | 协议证据及 [iOS 可行性记录](docs/feasibility.md) |
 | [ios-app](ios-app/README.md) | iOS 开发状态 |
-| [tests](tests/phase-1.md) | Windows 上已执行的验证及工具版本 |
+| [tests](tests/emulator-3.6.7.md) | Android 模拟器对照实验、页面截图及 [APK 静态检查](tests/phase-1.md) |
 | build | 后续构建产物目录 |
 
 ## 重做 APK 静态检查

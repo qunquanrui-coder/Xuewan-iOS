@@ -2,7 +2,7 @@
 
 非越狱 iOS 应用具备用系统文件选择器读取用户指定文件、经许可访问局域网的能力。因此，如果目标车机开放受支持的安装接口，设备发现、文件选择、上传进度和日志有原生实现路径。Bonjour 发现需要配置对应服务类型，通用组播和广播在 iOS 上还受到 entitlement 限制。具体权限取决于最终验证的发现方式。[Apple 局域网隐私文档](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) · [Apple SwiftUI 文件选择接口](https://developer.apple.com/documentation/swiftui/view/fileimporter(ispresented:allowedcontenttypes:oncompletion:))
 
-目标固件已确认为领克 900 的 `900 2.5.0.0`。当前缺少该版本对第三方 iOS 客户端开放的授权安装接口，以及足以核实 3.6.7 手机端安装机制的证据。安装功能进入开发还需要目标固件的正式协议资料，以及厂商支持的测试环境。[固件核查记录](protocol-analysis.md#领克-900-2500)
+目标固件为领克 900 的 `900 2.5.0.0`。模拟器测试已确认 Android 手机端以 ADB 发现和识别设备。进入安装功能开发还需要在目标固件或厂商支持的测试环境中核实第三方客户端的授权方式、文件传输和允许安装的范围。[动态测试记录](../tests/emulator-3.6.7.md) · [固件核查记录](protocol-analysis.md#领克-900-2500)
 
 SideStore 可以用于分发签名后的 iOS 客户端，车机端是否允许安装取决于车机的授权和安装策略。[SideStore 文档](https://docs.sidestore.io/docs/intro)
 
