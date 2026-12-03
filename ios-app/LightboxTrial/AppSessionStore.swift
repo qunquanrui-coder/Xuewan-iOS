@@ -437,6 +437,7 @@ final class AppSessionStore: ObservableObject {
         let runPostSetup = (kind == .lightboxMax && enableLightboxPostSetup)
         runInstall(
             fileURL: cached.fileURL,
+            remoteFileName: "\(kind.rawValue)-\(cached.versionName).apk",
             displayName: "\(kind.title) v\(cached.versionName)",
             targetUserId: userId,
             configureLightboxMax: runPostSetup
@@ -448,6 +449,7 @@ final class AppSessionStore: ObservableObject {
         let userId = selectedUserId == Self.defaultUserSentinel ? nil : selectedUserId
         runInstall(
             fileURL: url,
+            remoteFileName: url.lastPathComponent,
             displayName: url.lastPathComponent,
             targetUserId: userId,
             configureLightboxMax: false
@@ -505,6 +507,7 @@ final class AppSessionStore: ObservableObject {
 
     private func runInstall(
         fileURL: URL,
+        remoteFileName: String,
         displayName: String,
         targetUserId: Int?,
         configureLightboxMax: Bool
@@ -535,6 +538,7 @@ final class AppSessionStore: ObservableObject {
                     do {
                         output = try await connection.pushAndInstallAPK(
                             from: fileURL,
+                            remoteFileName: remoteFileName,
                             targetUserId: targetUserId,
                             configureLightboxMax: configureLightboxMax,
                             onStatus: { [weak self] status in

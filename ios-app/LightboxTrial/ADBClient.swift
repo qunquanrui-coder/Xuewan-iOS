@@ -254,6 +254,7 @@ final class ADBConnection: @unchecked Sendable {
 
     func pushAndInstallAPK(
         from fileURL: URL,
+        remoteFileName: String? = nil,
         targetUserId: Int? = nil,
         configureLightboxMax: Bool = false,
         onStatus: @escaping @Sendable (String) -> Void,
@@ -269,22 +270,37 @@ final class ADBConnection: @unchecked Sendable {
             throw ADBClientError.fileUnreadable
         }
 
-        let remotePath = ADBSyncProtocol.safeRemoteAPKPath(fileName: fileURL.lastPathComponent)
-        onStatus("正在通过 ADB sync 上传至 \(remotePath)…")
+        let remotePath = ADBSyncProtocol.safeRemoteAPKPath(fileName: remoteFileName ?? fileURL.lastPathComponent)
+        // Remove any stale file at the same path before uploading.
+        _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
+
+        onStatus("正在通过 ADB sync 上传至 \(remotePath)（\(ByteCountFormatter.string(fromByteCount: Int64(totalSize), countStyle: .file))）…")
         try await pushFile(fileURL: fileURL, totalBytes: Int64(totalSize), remotePath: remotePath, onProgress: onProgress)
 
-        let installCommand: String
-        if let userId = targetUserId {
-            installCommand = "pm install --user \(userId) -r -d '\(remotePath)' 2>&1"
-            onStatus("上传完成，正在安装到 user \(userId)…")
-        } else {
-            installCommand = "pm install -r -d '\(remotePath)' 2>&1"
-            onStatus("上传完成，正在执行 pm install 安装…")
+        // Ensure world-readable permissions and verify remote file size matches local size exactly.
+        let verifyOutput = (try? await runShell(
+            "chmod 644 '\(remotePath)' 2>&1; ls -l '\(remotePath)' 2>&1; wc -c < '\(remotePath)' 2>/dev/null",
+            timeout: 15
+        )) ?? ""
+        let trimmedVerify = verifyOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        onStatus("远端文件校验：\(trimmedVerify.replacingOccurrences(of: "\n", with: " | "))")
+
+        if let lastLine = trimmedVerify.split(whereSeparator: \.isNewline).last,
+           let remoteSize = Int(lastLine.trimmingCharacters(in: .whitespaces)),
+           remoteSize != totalSize {
+            _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
+            throw ADBClientError.syncFailed("上传不完整：本地 \(totalSize) 字节，车机仅收到 \(remoteSize) 字节（请检查车机 /data/local/tmp 剩余空间或重新上传）。")
         }
+
+        // Use standard `pm install -S <size> < file` streaming install first so PackageManagerShellCommand
+        // streams bytes directly into PackageInstaller.Session instead of calling ApkAssets.nativeLoadFd on /data/local/tmp.
+        let userArg = targetUserId.map { "--user \($0) " } ?? ""
+        let streamInstallCmd = "pm install \(userArg)-r -d -S \(totalSize) < '\(remotePath)' 2>&1"
+        onStatus(targetUserId.map { "上传校验通过，正在流式安装到 user \($0)…" } ?? "上传校验通过，正在流式执行 pm install…")
 
         let installResult: Result<String, Error>
         do {
-            let output = try await runShell(installCommand, timeout: 180)
+            let output = try await runShell(streamInstallCmd, timeout: 180)
             installResult = .success(output.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             installResult = .failure(error)

@@ -1,7 +1,7 @@
 import Foundation
 
 enum ADBSyncProtocol {
-    static let maxDataChunkSize = 64 * 1024
+    static let maxDataChunkSize = 32 * 1024
     static let defaultFileMode: UInt32 = 0o100644 // Regular file 0644
 
     enum Status: Equatable, Sendable {
