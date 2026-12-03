@@ -19,8 +19,8 @@ struct ConnectionView: View {
                 statusSection
                 if case .connected(let info) = store.connectionState {
                     deviceInfoSection(info)
-                    apkInstallSection
                 }
+                apkInstallSection
             }
             .navigationTitle("车机连接与安装")
             .toolbar {
@@ -67,7 +67,7 @@ struct ConnectionView: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(target.host):\(target.port)")
+                            Text("\(target.host):\(String(target.port))")
                                 .font(.body.monospaced())
                             Text("\(target.name) · \(target.source.rawValue)")
                                 .font(.caption)
@@ -202,12 +202,17 @@ struct ConnectionView: View {
         }
     }
 
+    private var isConnected: Bool {
+        if case .connected = store.connectionState { return true }
+        return false
+    }
+
     private var apkInstallSection: some View {
         Section {
             Button {
                 pickingAPK = true
             } label: {
-                Label(store.apkFingerprint == nil ? "选择要安装的 APK" : "更换 APK 文件", systemImage: "doc.badge.plus")
+                Label(store.apkFingerprint == nil ? "选择要推送的本地 APK" : "更换本地 APK 文件", systemImage: "doc.badge.plus")
             }
             .disabled(store.isInstalling || inspectingAPK)
 
@@ -236,9 +241,14 @@ struct ConnectionView: View {
                     Button {
                         store.installSelectedAPK()
                     } label: {
-                        Label("推送并安装到已连接设备", systemImage: "arrow.up.doc.fill")
+                        Label(isConnected ? "推送并安装到已连接车机" : "请先在上方完成车机 ADB 连接", systemImage: "arrow.up.doc.fill")
                     }
+                    .disabled(!isConnected)
                 }
+            } else if !isConnected {
+                Text("可先从 iPhone「文件」中预选车机 APK，连接并认证车机后即可一键推送安装。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if let apkError {

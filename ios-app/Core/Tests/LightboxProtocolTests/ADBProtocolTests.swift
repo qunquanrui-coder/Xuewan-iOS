@@ -27,6 +27,17 @@ final class ADBProtocolTests: XCTestCase {
             protocolVersion: ADBMessage.skipChecksumVersion
         )
         XCTAssertEqual(decodedV1, open)
+
+        // Android adbd with skip-checksum (0x01000001) sends AUTH TOKEN with checksum=0 before CNXN completes.
+        let authToken = ADBMessage(command: .auth, arg0: ADBAuthType.token.rawValue, arg1: 0, payload: Data(repeating: 0x5a, count: 20))
+        let zeroAuth = authToken.encode(skipChecksum: true)
+        let authHeader = try ADBMessage.Header(data: zeroAuth.prefix(ADBMessage.headerSize))
+        let decodedAuth = try ADBMessage.decode(
+            header: authHeader,
+            payload: Data(zeroAuth.dropFirst(ADBMessage.headerSize)),
+            protocolVersion: ADBMessage.legacyVersion
+        )
+        XCTAssertEqual(decodedAuth, authToken)
     }
 
     func testDeviceBannerParsing() {

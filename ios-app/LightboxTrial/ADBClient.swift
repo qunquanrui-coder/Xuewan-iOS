@@ -399,8 +399,8 @@ final class ADBConnection: @unchecked Sendable {
     }
 
     private func send(_ message: ADBMessage) async throws {
-        let skipChecksum = protocolVersion >= ADBMessage.skipChecksumVersion
-        let payload = message.encode(skipChecksum: skipChecksum)
+        // Always include payload checksum so both 0x01000000 and 0x01000001 adbd accept outgoing frames.
+        let payload = message.encode(skipChecksum: false)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async { [weak self] in
                 guard let self, !self.closed else {

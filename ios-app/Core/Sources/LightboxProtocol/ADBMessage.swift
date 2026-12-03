@@ -143,8 +143,11 @@ struct ADBMessage: Equatable, Sendable {
         guard payload.count == header.dataLength else {
             throw CodecError.payloadLengthMismatch
         }
-        let allowsZeroChecksum = (protocolVersion >= skipChecksumVersion && header.dataChecksum == 0)
-            || (header.command == .cnxn && header.arg0 >= skipChecksumVersion && header.dataChecksum == 0)
+        let allowsZeroChecksum = header.dataChecksum == 0 && (
+            protocolVersion >= skipChecksumVersion
+                || (header.command == .cnxn && header.arg0 >= skipChecksumVersion)
+                || header.command == .auth
+        )
         if !allowsZeroChecksum && Self.checksum(payload) != header.dataChecksum {
             throw CodecError.invalidChecksum
         }
