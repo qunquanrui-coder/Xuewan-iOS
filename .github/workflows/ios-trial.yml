@@ -74,26 +74,37 @@ jobs:
 
           app, bundle_id = sys.argv[1], sys.argv[2]
 
-          def run_step(label, cmd, timeout_sec, allow_fail=False):
+          def run_step(label, cmd, timeout_sec, allow_fail=False, capture=False):
               print(f"==> {label}: {' '.join(cmd)}", flush=True)
               try:
-                  res = subprocess.run(cmd, timeout=timeout_sec, check=False)
+                  res = subprocess.run(
+                      cmd,
+                      timeout=timeout_sec,
+                      check=False,
+                      text=True,
+                      capture_output=capture,
+                  )
               except subprocess.TimeoutExpired:
                   msg = f"{label} timed out after {timeout_sec}s"
-                  print(f"::error::{msg}", flush=True)
+                  print(f"::warning::{msg}" if allow_fail else f"::error::{msg}", flush=True)
                   if not allow_fail:
                       sys.exit(1)
-                  return
+                  return None
+              if capture and res.stdout:
+                  print(res.stdout.strip(), flush=True)
+              if capture and res.stderr:
+                  print(res.stderr.strip(), flush=True)
               if res.returncode != 0 and not allow_fail:
                   msg = f"{label} failed with exit code {res.returncode}"
                   print(f"::error::{msg}", flush=True)
                   sys.exit(res.returncode)
+              return res
 
           devices_by_runtime = json.loads(
               subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"])
           )["devices"]
 
-          for model in ["iPhone Duo", "iPhone 17"]:
+          for model in ["iPhone 17", "iPhone Duo"]:
               udid = runtime_name = None
               for runtime in sorted(devices_by_runtime, reverse=True):
                   if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-"):
@@ -110,9 +121,18 @@ jobs:
                   sys.exit(1)
 
               print(f"Testing {model} ({udid}) on {runtime_name}", flush=True)
+              run_step(f"{model} pre-shutdown", ["xcrun", "simctl", "shutdown", udid], 30, allow_fail=True)
+              run_step(f"{model} erase", ["xcrun", "simctl", "erase", udid], 60, allow_fail=True)
               run_step(f"{model} bootstatus", ["xcrun", "simctl", "bootstatus", udid, "-b"], 180)
-              run_step(f"{model} install", ["xcrun", "simctl", "install", udid, app], 120)
-              run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90)
+              inst = run_step(f"{model} install", ["xcrun", "simctl", "install", udid, app], 120, allow_fail=True)
+              if inst is None or inst.returncode != 0:
+                  print(f"::warning::{model} install retry after clean reboot", flush=True)
+                  run_step(f"{model} retry-shutdown", ["xcrun", "simctl", "shutdown", udid], 30, allow_fail=True)
+                  run_step(f"{model} retry-bootstatus", ["xcrun", "simctl", "bootstatus", udid, "-b"], 180)
+                  run_step(f"{model} retry-install", ["xcrun", "simctl", "install", udid, app], 120)
+              launched = run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90, capture=True)
+              pid_line = (launched.stdout.strip() if launched and launched.stdout else "launched")
+              print(f"::notice::{model} ({runtime_name}) launched: {pid_line}", flush=True)
               run_step(f"{model} terminate", ["xcrun", "simctl", "terminate", udid, bundle_id], 30, allow_fail=True)
               run_step(f"{model} shutdown", ["xcrun", "simctl", "shutdown", udid], 60, allow_fail=True)
           PY
