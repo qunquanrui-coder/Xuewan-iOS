@@ -326,7 +326,7 @@ struct ConnectionView: View {
         } header: {
             Text("自动发现车机")
         } footer: {
-            Text("请先将 iPhone 连接到领克 900 车机热点（或与测试设备处于同一局域网），并允许局域网权限。")
+            Text("当前仅支持经典 ADB TCP 通道（如 5555 端口）；请先将 iPhone 连接到领克 900 车机热点并允许局域网权限。若扫描到 Android 无线调试 TLS（STLS）端口，目前暂不支持直接握手。")
         }
     }
 

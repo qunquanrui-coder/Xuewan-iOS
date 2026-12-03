@@ -49,6 +49,23 @@ enum QRPayload: Equatable, Sendable {
         }
     }
 
+    /// Safe diagnostic summary that never exposes Wi-Fi passwords, ADB pairing codes, URL tokens, or raw secrets.
+    var redactedLogSummary: String {
+        switch self {
+        case .adbPairing(let serviceName, _):
+            return "\(kindTitle)（服务：\(serviceName)，配对码已脱敏）"
+        case .wifiHotspot(let ssid, _, let security):
+            return "\(kindTitle)（SSID：\(ssid)，加密：\(security)，密码已脱敏）"
+        case .url(let url):
+            let host = url.host ?? "未知主机"
+            return "\(kindTitle)（主机：\(host)，路径与参数已脱敏）"
+        case .json(let pairs, _):
+            return "\(kindTitle)（\(pairs.count) 个字段，原文已脱敏）"
+        case .text(let value):
+            return "\(kindTitle)（\(value.count) 字符，原文已脱敏）"
+        }
+    }
+
     static func parse(_ raw: String) -> QRPayload {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("WIFI:") {

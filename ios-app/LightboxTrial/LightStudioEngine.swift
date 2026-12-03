@@ -41,11 +41,26 @@ struct LightStudioSideConfig {
     var colorPresetId: String = "cyan"
     var motion: LightStudioMotion = .still
     var image: UIImage? = nil
+    var imageRevision: Int = 0
     var imageScale: CGFloat = 1.0
 
     var accentUIColor: UIColor {
         LightStudioColorPreset.all.first(where: { $0.id == colorPresetId })?.uiColor ?? .cyan
     }
+
+    var draftSignature: String {
+        let scaleMilli = Int((imageScale * 1000).rounded())
+        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(imageRevision)|\(scaleMilli)"
+    }
+}
+
+struct ReadyLightStudioPackage {
+    let zipData: Data
+    let kind: LightStudioWorkKind
+    let singleSide: Bool
+    let workName: String
+    let duration: Double
+    let draftSignature: String
 }
 
 enum LightStudioExportError: LocalizedError {

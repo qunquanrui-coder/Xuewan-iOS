@@ -229,16 +229,17 @@ jobs:
           launched = run_step(f"{model} launch", ["xcrun", "simctl", "launch", udid, bundle_id], 90, capture=True)
           pid_line = (launched.stdout.strip() if launched and launched.stdout else "launched")
           print(f"::notice::{model} ({runtime_name}) launched: {pid_line}", flush=True)
-          import time
+          import os, time
           time.sleep(3)
           if ":" in pid_line:
               pid = pid_line.split(":")[-1].strip()
               if pid.isdigit():
-                  alive = run_step(f"{model} liveness", ["xcrun", "simctl", "spawn", udid, "kill", "-0", pid], 15, allow_fail=True)
-                  if alive and alive.returncode == 0:
+                  try:
+                      os.kill(int(pid), 0)
                       print(f"::notice::{model} app still running after 3s (pid={pid})", flush=True)
-                  else:
+                  except OSError:
                       print(f"::warning::{model} app exited within 3s (pid={pid})", flush=True)
+                      sys.exit(1)
           run_step(f"{model} terminate", ["xcrun", "simctl", "terminate", udid, bundle_id], 30, allow_fail=True)
           run_step(f"{model} shutdown", ["xcrun", "simctl", "shutdown", udid], 60, allow_fail=True)
           PY

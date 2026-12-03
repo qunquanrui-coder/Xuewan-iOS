@@ -187,7 +187,7 @@ struct CommunityServicesView: View {
                             .disabled(store.isLoadingPedestrianAlert)
                         }
 
-                        Section("快捷暂停与事件处理") {
+                        Section {
                             HStack(spacing: 8) {
                                 Button("暂停 30 分钟") {
                                     store.pausePedestrianAlert(minutes: 30)
@@ -216,6 +216,10 @@ struct CommunityServicesView: View {
                                 }
                                 .disabled(store.isLoadingPedestrianAlert)
                             }
+                        } header: {
+                            Text("快捷暂停与事件处理")
+                        } footer: {
+                            Text("iOS 自签名版本支持在 App 内查看、配置、暂停与确认行人停留事件；锁屏后台推送提醒需要服务端接入 Apple APNs 并使用带推送证书的正式签名。")
                         }
                     }
                 }

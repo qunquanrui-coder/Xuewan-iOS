@@ -219,6 +219,6 @@ struct ToolsView: View {
         let parsed = QRPayload.parse(text)
         store.lastQRPayload = parsed
         qrError = nil
-        store.appendLog("\(source)识别到\(parsed.kindTitle)：\(text.prefix(80))")
+        store.appendLog("\(source)识别到\(parsed.redactedLogSummary)")
     }
 }

@@ -674,7 +674,7 @@ final class AppSessionStore: ObservableObject {
         }
         let parsed = QRPayload.parse(rawCode)
         lastQRPayload = parsed
-        appendLog("扫码识别到\(parsed.kindTitle)：\(rawCode.prefix(80))")
+        appendLog("扫码识别到\(parsed.redactedLogSummary)")
         onNavigate?(.tools)
     }
 

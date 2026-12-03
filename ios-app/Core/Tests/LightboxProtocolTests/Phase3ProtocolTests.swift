@@ -108,4 +108,18 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(Array(zipData.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
         XCTAssertTrue(zipData.range(of: Data([0x50, 0x4B, 0x05, 0x06])) != nil)
     }
+
+    func testQRPayloadRedactedLogSummaryDoesNotLeakSecrets() {
+        let wifi = QRPayload.parse("WIFI:T:WPA;S:Lynk900-Car;P:SuperSecretPass999;;")
+        XCTAssertTrue(wifi.redactedLogSummary.contains("Lynk900-Car"))
+        XCTAssertFalse(wifi.redactedLogSummary.contains("SuperSecretPass999"))
+
+        let adb = QRPayload.parse("WIFI:T:ADB;S:studio-1234;P:654321;;")
+        XCTAssertTrue(adb.redactedLogSummary.contains("studio-1234"))
+        XCTAssertFalse(adb.redactedLogSummary.contains("654321"))
+
+        let url = QRPayload.parse("http://192.168.43.1:18888/?token=abcdef0123456789")
+        XCTAssertTrue(url.redactedLogSummary.contains("192.168.43.1"))
+        XCTAssertFalse(url.redactedLogSummary.contains("abcdef0123456789"))
+    }
 }

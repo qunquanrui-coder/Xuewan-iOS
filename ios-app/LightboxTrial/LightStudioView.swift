@@ -22,13 +22,25 @@ struct LightStudioView: View {
     @State private var exportProgress: Double = 0.0
     @State private var exportStatus: String?
     @State private var exportIsError = false
-    @State private var readyZipData: Data?
-    @State private var readySingleSide = false
+    @State private var readyPackage: ReadyLightStudioPackage?
 
     @State private var showQRScanner = false
     @State private var isTransferring = false
 
     private let previewTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
+
+    private var currentDraftSignature: String {
+        let trimmed = workName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let durKey = workKind == .staticImage ? "static" : String(format: "%.1f", duration)
+        return "\(trimmed)|\(workKind.rawValue)|\(durKey)|F:\(frontConfig.draftSignature)|R:\(rearConfig.draftSignature)"
+    }
+
+    private var activeReadyPackage: ReadyLightStudioPackage? {
+        guard let pkg = readyPackage, pkg.draftSignature == currentDraftSignature else {
+            return nil
+        }
+        return pkg
+    }
 
     var body: some View {
         Form {
@@ -52,6 +64,15 @@ struct LightStudioView: View {
         .onChange(of: workKind) { newKind in
             if newKind == .staticImage {
                 isPlayingPreview = false
+            }
+        }
+        .onChange(of: currentDraftSignature) { newSig in
+            if let existing = readyPackage, existing.draftSignature != newSig {
+                readyPackage = nil
+                if !isExporting && !isTransferring {
+                    exportIsError = false
+                    exportStatus = "灯语内容或类型已变更，请重新生成灯语包后再发送。"
+                }
             }
         }
         .onDisappear {
@@ -259,7 +280,7 @@ struct LightStudioView: View {
                 .disabled(isTransferring)
             }
 
-            if let zip = readyZipData {
+            if let pkg = activeReadyPackage {
                 Button {
                     showQRScanner = true
                 } label: {
@@ -270,7 +291,7 @@ struct LightStudioView: View {
                         } else {
                             Image(systemName: "qrcode.viewfinder")
                         }
-                        Text(isTransferring ? "正在发送到车机…" : "2. 扫码发送到车机（\(ByteCountFormatter.string(fromByteCount: Int64(zip.count), countStyle: .file))）")
+                        Text(isTransferring ? "正在发送到车机…" : "2. 扫码发送「\(pkg.workName)」· \(pkg.kind.title)（\(ByteCountFormatter.string(fromByteCount: Int64(pkg.zipData.count), countStyle: .file))）")
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -301,8 +322,10 @@ struct LightStudioView: View {
                 await MainActor.run {
                     if isRear {
                         rearConfig.image = img
+                        rearConfig.imageRevision += 1
                     } else {
                         frontConfig.image = img
+                        frontConfig.imageRevision += 1
                     }
                 }
             }
@@ -315,13 +338,14 @@ struct LightStudioView: View {
         exportProgress = 0
         exportIsError = false
         exportStatus = "正在生成前后整套作品…"
-        readyZipData = nil
+        readyPackage = nil
 
-        let name = workName
+        let name = workName.trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = workKind
         let dur = duration
         let f = frontConfig
         let r = rearConfig
+        let signature = currentDraftSignature
 
         Task {
             defer { isExporting = false }
@@ -338,10 +362,22 @@ struct LightStudioView: View {
                         self.exportStatus = msg
                     }
                 }
-                readyZipData = result.zipData
-                readySingleSide = result.singleSide
-                exportIsError = false
-                exportStatus = "整套作品包已生成，连接车机热点后点击「扫码发送到车机」。"
+                if self.currentDraftSignature == signature {
+                    self.readyPackage = ReadyLightStudioPackage(
+                        zipData: result.zipData,
+                        kind: kind,
+                        singleSide: result.singleSide,
+                        workName: name,
+                        duration: dur,
+                        draftSignature: signature
+                    )
+                    self.exportIsError = false
+                    self.exportStatus = "整套作品包（\(kind.title)）已生成，连接车机热点后点击「扫码发送到车机」。"
+                } else {
+                    self.readyPackage = nil
+                    self.exportIsError = false
+                    self.exportStatus = "导出期间编辑内容已变更，请重新生成最新灯语包。"
+                }
                 store.appendLog("灯语创作打包完成：「\(name)」（\(kind.title)，\(result.zipData.count) 字节）")
             } catch {
                 exportIsError = true
@@ -352,7 +388,11 @@ struct LightStudioView: View {
     }
 
     private func handleCarReceiveQR(_ rawCode: String) {
-        guard let zipData = readyZipData else { return }
+        guard let pkg = activeReadyPackage else {
+            exportIsError = true
+            exportStatus = "灯语内容已修改，请先重新生成最新灯语包后再扫码发送。"
+            return
+        }
         guard let endpoint = LightStudioReceiveEndpoint.parse(qrString: rawCode) else {
             exportIsError = true
             exportStatus = LightStudioExportError.invalidQR.localizedDescription
@@ -363,17 +403,15 @@ struct LightStudioView: View {
         isTransferring = true
         exportIsError = false
         exportStatus = "已识别车机接收端 \(endpoint.host):\(endpoint.port)，正在校验…"
-        let kind = workKind
-        let singleSide = readySingleSide
 
         Task {
             defer { isTransferring = false }
             do {
                 let msg = try await LightStudioTransferClient.shared.sendToCar(
                     endpoint: endpoint,
-                    zipData: zipData,
-                    kind: kind,
-                    singleSide: singleSide
+                    zipData: pkg.zipData,
+                    kind: pkg.kind,
+                    singleSide: pkg.singleSide
                 ) { stepText in
                     Task { @MainActor in
                         self.exportStatus = stepText
@@ -381,7 +419,7 @@ struct LightStudioView: View {
                 }
                 exportIsError = false
                 exportStatus = msg
-                store.appendLog("灯语创作发送成功：\(msg)")
+                store.appendLog("灯语创作发送成功：「\(pkg.workName)」（\(pkg.kind.title)）")
             } catch {
                 exportIsError = true
                 exportStatus = error.localizedDescription
