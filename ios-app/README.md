@@ -22,4 +22,4 @@ xcodebuild -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
 
 ## GitHub 构建
 
-在私有仓库的 **Actions → iOS Trial → Run workflow** 手动触发。工作流运行 Swift 核心测试，在 iOS 27.2 的 iPhone Duo 和 iPhone 17 模拟器上安装并启动应用，然后构建 arm64 真机 IPA 并上传 SHA-256 校验文件。下载 `LightboxTrial-unsigned.ipa` 后可在 SideStore 中签名安装。两款模拟器的启动测试用于验证基础兼容性，Duo 折叠切换和车机功能需在对应设备上验证。私有 macOS runner 使用账户当月的 Actions 计算额度。[GitHub Actions 用量说明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+在私有仓库的 **Actions → iOS Trial → Run workflow** 手动触发。工作流运行 Swift 核心测试，构建 arm64 真机 IPA 和 SHA-256 校验文件，并在可用的 iOS 27 系列 iPhone Duo 和 iPhone 17 模拟器上安装并启动应用。下载 `LightboxTrial-unsigned.ipa` 后可在 SideStore 中签名安装。两款模拟器的启动测试用于验证基础兼容性，Duo 折叠切换和车机功能需在对应设备上验证。私有 macOS runner 使用账户当月的 Actions 计算额度。[GitHub Actions 用量说明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)

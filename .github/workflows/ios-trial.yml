@@ -30,26 +30,6 @@ jobs:
           xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/simulator" ONLY_ACTIVE_ARCH=YES build
-      - name: Launch on iPhone Duo and iPhone 17 simulators
-        run: |
-          app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app"
-          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
-          for model in 'iPhone Duo' 'iPhone 17'; do
-            echo "Testing $model (iOS 27.2)"
-            udid=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-
-          devices = json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", [])
-          device = next((device for device in devices if device["name"] == sys.argv[1]), None)
-          if device is None:
-              sys.exit(f"Missing iOS 27.2 simulator: {sys.argv[1]}")
-          print(device["udid"])
-          ' "$model")
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl install "$udid" "$app"
-            xcrun simctl launch "$udid" "$bundle_id"
-            xcrun simctl shutdown "$udid"
-          done
       - name: Build an unsigned device IPA
         run: |
           xcodebuild -quiet -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
@@ -74,3 +54,28 @@ jobs:
             ${{ runner.temp }}/LightboxTrial-unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 1
+      - name: Launch on iPhone Duo and iPhone 17 simulators
+        run: |
+          app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/LightboxTrial.app"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl list devices available
+          for model in 'iPhone Duo' 'iPhone 17'; do
+            read -r udid runtime < <(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+
+          devices_by_runtime = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices_by_runtime, reverse=True):
+              if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-"):
+                  continue
+              for device in devices_by_runtime[runtime]:
+                  if device["name"] == sys.argv[1] and device["isAvailable"]:
+                      print(device["udid"], runtime.rsplit(".", 1)[-1])
+                      sys.exit(0)
+          sys.exit(f"Missing iOS 27 simulator: {sys.argv[1]}")
+          ' "$model")
+            echo "Testing $model on $runtime"
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl launch "$udid" "$bundle_id"
+            xcrun simctl shutdown "$udid"
+          done
