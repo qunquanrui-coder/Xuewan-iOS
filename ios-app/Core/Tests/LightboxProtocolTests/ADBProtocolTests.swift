@@ -97,8 +97,12 @@ final class ADBProtocolTests: XCTestCase {
         XCTAssertEqual(ADBSyncProtocol.parseStatus(Data("OK".utf8)), .incomplete)
 
         XCTAssertEqual(
-            ADBSyncProtocol.safeRemoteAPKPath(fileName: "lightbox max; rm -rf /.apk"),
-            "/data/local/tmp/xuewan_lightbox_max__rm_-rf__.apk"
+            ADBSyncProtocol.safeRemoteAPKPath(fileName: "lightbox max; rm -rf .apk"),
+            "/data/local/tmp/xuewan_lightbox_max__rm_-rf_.apk"
+        )
+        XCTAssertEqual(
+            ADBSyncProtocol.safeRemoteAPKPath(fileName: "../../etc/evil.apk"),
+            "/data/local/tmp/xuewan_evil.apk"
         )
     }
 

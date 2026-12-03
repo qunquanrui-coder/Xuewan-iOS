@@ -134,7 +134,7 @@ final class DeviceDiscovery: @unchecked Sendable {
                 }
                 active += 1
                 group.addTask {
-                    if await tcpPortOpen(host: candidate.host, port: 5555, timeout: 0.45) {
+                    if await Self.tcpPortOpen(host: candidate.host, port: 5555, timeout: 0.45) {
                         onFound(DiscoveredADBTarget(
                             host: candidate.host,
                             port: 5555,

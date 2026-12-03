@@ -274,7 +274,7 @@ struct ConnectionView: View {
             }
         case .success(let url):
             inspectingAPK = true
-            Task {
+            Task { @MainActor in
                 defer { inspectingAPK = false }
                 do {
                     let fp = try await Task.detached(priority: .userInitiated) {

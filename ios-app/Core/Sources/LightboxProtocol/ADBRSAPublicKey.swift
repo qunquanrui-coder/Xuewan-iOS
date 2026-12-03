@@ -169,7 +169,7 @@ enum ADBRSAPublicKey {
                 a[i] = UInt32(lhs - rhs)
                 borrow = 0
             } else {
-                a[i] = UInt32((1 << 32) + lhs - rhs)
+                a[i] = UInt32((UInt64(1) << 32) + lhs - rhs)
                 borrow = 1
             }
         }

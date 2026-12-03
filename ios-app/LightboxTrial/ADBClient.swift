@@ -247,37 +247,45 @@ final class ADBConnection: @unchecked Sendable {
         let remoteId = try await openStream(localId: localId, destination: "sync:", timeout: 10)
         var incomingBuffer = Data()
 
-        func sendSyncBytes(_ bytes: Data) async throws {
-            var offset = 0
-            while offset < bytes.count {
-                try Task.checkCancellation()
-                let end = min(offset + peerMaxData, bytes.count)
-                let slice = Data(bytes[offset..<end])
-                offset = end
-                try await send(ADBMessage.write(localId: localId, remoteId: remoteId, payload: slice))
-                try await waitForOkay(localId: localId, remoteId: remoteId, incomingBuffer: &incomingBuffer)
-            }
-        }
-
-        try await sendSyncBytes(ADBSyncProtocol.sendHeader(remotePath: remotePath))
+        try await sendSyncBytes(
+            ADBSyncProtocol.sendHeader(remotePath: remotePath),
+            localId: localId,
+            remoteId: remoteId,
+            incomingBuffer: &incomingBuffer
+        )
 
         var sentBytes: Int64 = 0
         let chunkLimit = min(ADBSyncProtocol.maxDataChunkSize, max(4096, peerMaxData - 8))
         while let chunk = try handle.read(upToCount: chunkLimit), !chunk.isEmpty {
             try Task.checkCancellation()
-            try await sendSyncBytes(ADBSyncProtocol.dataChunk(chunk))
+            try await sendSyncBytes(
+                ADBSyncProtocol.dataChunk(chunk),
+                localId: localId,
+                remoteId: remoteId,
+                incomingBuffer: &incomingBuffer
+            )
             sentBytes += Int64(chunk.count)
             onProgress(sentBytes, totalBytes)
         }
 
         let mtime = UInt32(Date().timeIntervalSince1970)
-        try await sendSyncBytes(ADBSyncProtocol.done(mtime: mtime))
+        try await sendSyncBytes(
+            ADBSyncProtocol.done(mtime: mtime),
+            localId: localId,
+            remoteId: remoteId,
+            incomingBuffer: &incomingBuffer
+        )
 
         while true {
             let status = ADBSyncProtocol.parseStatus(incomingBuffer)
             switch status {
             case .okay:
-                try? await sendSyncBytes(ADBSyncProtocol.quit())
+                try? await sendSyncBytes(
+                    ADBSyncProtocol.quit(),
+                    localId: localId,
+                    remoteId: remoteId,
+                    incomingBuffer: &incomingBuffer
+                )
                 try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
                 return
             case .fail(let reason):
@@ -296,6 +304,23 @@ final class ADBConnection: @unchecked Sendable {
                     continue
                 }
             }
+        }
+    }
+
+    private func sendSyncBytes(
+        _ bytes: Data,
+        localId: UInt32,
+        remoteId: UInt32,
+        incomingBuffer: inout Data
+    ) async throws {
+        var offset = 0
+        while offset < bytes.count {
+            try Task.checkCancellation()
+            let end = min(offset + peerMaxData, bytes.count)
+            let slice = Data(bytes[offset..<end])
+            offset = end
+            try await send(ADBMessage.write(localId: localId, remoteId: remoteId, payload: slice))
+            try await waitForOkay(localId: localId, remoteId: remoteId, incomingBuffer: &incomingBuffer)
         }
     }
 
