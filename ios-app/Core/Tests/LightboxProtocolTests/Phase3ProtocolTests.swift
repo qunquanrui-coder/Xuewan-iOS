@@ -152,9 +152,9 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(snap.totalRangeKm, "720 km")
         XCTAssertEqual(snap.fuelLevel, "64%")
         XCTAssertEqual(snap.odometerKm, "3542 km")
-        XCTAssertEqual(snap.gear, "P")
+        XCTAssertEqual(snap.gear, "P 挡（驻车）")
         XCTAssertEqual(snap.cabinTemp, "23.5°C")
-        XCTAssertEqual(snap.outsideTemp, "18.0°C")
+        XCTAssertEqual(snap.outsideTemp, "18°C")
         XCTAssertEqual(snap.tires.count, 4)
         XCTAssertEqual(snap.tires[0].pressure, "250 kPa (2.50 bar)")
         XCTAssertEqual(snap.tires[0].temperature, "24°C")
@@ -209,5 +209,45 @@ final class Phase3ProtocolTests: XCTestCase {
         // Within range: all behaviors return exact start + elapsed
         let inside = LightStudioVideoTimeline.sampleTime(start: 2.0, elapsed: 1.5, sourceDuration: 10.0, endBehavior: .blackOut)
         XCTAssertEqual(inside ?? -1, 3.5, accuracy: 0.001)
+    }
+
+    func testVehicleTelemetryChineseLocalizationAndFloatRounding() {
+        let realCarFlat: [String: String] = [
+            "battery.available": "true",
+            "battery.high_voltage.cell_max_v": "3.949",
+            "battery.high_voltage.cell_min_v": "3.924",
+            "battery.high_voltage.charge_limit_kw": "108",
+            "battery.high_voltage.current_a": "1.2000000000000045",
+            "battery.high_voltage.discharge_limit_kw": "331.75",
+            "battery.high_voltage.display_soc_pct": "69",
+            "battery.high_voltage.energy_condition_pct": "97.5",
+            "battery.high_voltage.insulation_kohm": "59998",
+            "battery.high_voltage.power_kw": "0.4827000000000183",
+            "battery.high_voltage.soc_pct": "66.85000000000001%",
+            "battery.high_voltage.soce_pct": "100",
+            "battery.charging.state": "dc_charging",
+            "driving.gear": "P",
+            "suspension.mode": "comfort"
+        ]
+        let snap = VehicleTelemetrySnapshot.parse(from: realCarFlat)
+        XCTAssertEqual(snap.batteryPercent, "69%")
+        XCTAssertEqual(snap.gear, "P 挡（驻车）")
+        XCTAssertEqual(snap.suspensionHeight, "舒适")
+        XCTAssertEqual(snap.chargingState, "直流快充中")
+
+        let batterySection = snap.sections.first(where: { $0.id == "battery" })
+        XCTAssertNotNil(batterySection)
+        let byKey = Dictionary(uniqueKeysWithValues: (batterySection?.metrics ?? []).map { ($0.rawKey, $0) })
+
+        XCTAssertEqual(byKey["battery.high_voltage.cell_max_v"]?.label, "高压电芯最高电压")
+        XCTAssertEqual(byKey["battery.high_voltage.cell_max_v"]?.value, "3.949 V")
+        XCTAssertEqual(byKey["battery.high_voltage.current_a"]?.label, "高压电池实时电流")
+        XCTAssertEqual(byKey["battery.high_voltage.current_a"]?.value, "1.2 A")
+        XCTAssertEqual(byKey["battery.high_voltage.power_kw"]?.value, "0.48 kW")
+        XCTAssertEqual(byKey["battery.high_voltage.soc_pct"]?.value, "66.85%")
+        XCTAssertEqual(byKey["battery.high_voltage.insulation_kohm"]?.label, "高压系统绝缘阻值")
+        XCTAssertEqual(byKey["battery.high_voltage.insulation_kohm"]?.value, "59998 kΩ")
+        XCTAssertEqual(byKey["battery.high_voltage.energy_condition_pct"]?.label, "高压电池健康度")
+        XCTAssertEqual(byKey["battery.high_voltage.energy_condition_pct"]?.value, "97.5%")
     }
 }

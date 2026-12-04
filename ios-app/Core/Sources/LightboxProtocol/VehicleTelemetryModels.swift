@@ -138,7 +138,11 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             return nil
         }
 
-        func firstValue(inPrefix prefix: String, containing fragments: [String], excluding: [String] = ["available", "valid", "supported", "unit", "timestamp", "updated"]) -> String? {
+        func firstValue(
+            inPrefix prefix: String,
+            containing fragments: [String],
+            excluding: [String] = ["available", "valid", "supported", "unit", "timestamp", "updated", "limit", "soce", "condition", "soh", "low_voltage"]
+        ) -> String? {
             let pfx = prefix.lowercased() + "."
             let sortedKeys = lowerMap.keys.filter { $0.hasPrefix(pfx) }.sorted()
             for frag in fragments {
@@ -154,67 +158,121 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             return nil
         }
 
+        // Prefer cluster display SOC (`battery.high_voltage.display_soc_pct`) first, then real SOC
         let rawBattery = firstValue(exact: [
-            "battery.soc", "battery.level", "battery.percent", "battery.socpercent",
-            "battery.soc_percent", "battery.batterypercent", "battery.battery_percent"
-        ]) ?? firstValue(inPrefix: "battery", containing: ["soc", "percent", "level"])
-        let batteryPercent = rawBattery.map { formatUnit($0, unit: "%") }
+            "battery.high_voltage.display_soc_pct",
+            "battery.display_soc_pct",
+            "battery.high_voltage.soc_pct",
+            "battery.soc_pct",
+            "battery.soc",
+            "battery.level",
+            "battery.percent",
+            "battery.socpercent",
+            "battery.soc_percent",
+            "battery.batterypercent",
+            "battery.battery_percent"
+        ]) ?? firstValue(inPrefix: "battery", containing: ["display_soc", "soc", "percent", "level"])
+        let batteryPercent = rawBattery.map { formatCleanNumber($0, maxDecimals: 1, unit: "%") }
 
         let rawEvRange = firstValue(exact: [
-            "battery.evrange", "battery.ev_range", "battery.range", "battery.rangekm",
-            "battery.range_km", "battery.electricrange", "battery.electric_range", "driving.evrange", "driving.ev_range"
+            "battery.high_voltage.ev_range_km",
+            "battery.high_voltage.range_km",
+            "battery.ev_range_km",
+            "battery.range_km",
+            "battery.evrange",
+            "battery.ev_range",
+            "battery.range",
+            "battery.rangekm",
+            "battery.electricrange",
+            "battery.electric_range",
+            "driving.ev_range_km",
+            "driving.evrange",
+            "driving.ev_range",
+            "powertrain.ev_range_km"
         ]) ?? firstValue(inPrefix: "battery", containing: ["range", "endurance"])
-        let evRangeKm = rawEvRange.map { formatUnit($0, unit: "km") }
+        let evRangeKm = rawEvRange.map { formatCleanNumber($0, maxDecimals: 1, unit: "km") }
 
         let rawTotalRange = firstValue(exact: [
-            "driving.totalrange", "driving.total_range", "powertrain.totalrange",
-            "powertrain.total_range", "powertrain.combinedrange", "powertrain.combined_range",
-            "driving.range", "driving.range_km"
+            "driving.total_range_km",
+            "powertrain.total_range_km",
+            "powertrain.combined_range_km",
+            "driving.totalrange",
+            "driving.total_range",
+            "powertrain.totalrange",
+            "powertrain.total_range",
+            "powertrain.combinedrange",
+            "powertrain.combined_range",
+            "driving.range_km",
+            "driving.range"
         ]) ?? firstValue(inPrefix: "powertrain", containing: ["total_range", "combined_range", "range"])
-        let totalRangeKm = rawTotalRange.map { formatUnit($0, unit: "km") }
+        let totalRangeKm = rawTotalRange.map { formatCleanNumber($0, maxDecimals: 1, unit: "km") }
 
         let rawFuel = firstValue(exact: [
-            "powertrain.fuellevel", "powertrain.fuel_level", "powertrain.fuelpercent",
-            "powertrain.fuel_percent", "battery.fuellevel", "battery.fuel_level"
-        ]) ?? firstValue(inPrefix: "powertrain", containing: ["fuel_percent", "fuel_level", "fuel"])
-        let fuelLevel = rawFuel.map { formatUnit($0, unit: "%") }
+            "powertrain.fuel_level_pct",
+            "powertrain.fuel_pct",
+            "powertrain.fuellevel",
+            "powertrain.fuel_level",
+            "powertrain.fuelpercent",
+            "powertrain.fuel_percent",
+            "battery.fuel_level_pct",
+            "battery.fuellevel",
+            "battery.fuel_level"
+        ]) ?? firstValue(inPrefix: "powertrain", containing: ["fuel_pct", "fuel_percent", "fuel_level", "fuel"])
+        let fuelLevel = rawFuel.map { formatCleanNumber($0, maxDecimals: 1, unit: "%") }
 
         let rawOdo = firstValue(exact: [
-            "driving.odometer", "driving.odometerkm", "driving.odometer_km",
-            "driving.totalmileage", "driving.total_mileage", "driving.mileage",
-            "trip.odometer", "trip.totalmileage", "trip.total_mileage"
+            "driving.odometer_km",
+            "driving.total_mileage_km",
+            "driving.odometer",
+            "driving.odometerkm",
+            "driving.totalmileage",
+            "driving.total_mileage",
+            "driving.mileage_km",
+            "driving.mileage",
+            "trip.odometer_km",
+            "trip.odometer",
+            "trip.total_mileage_km",
+            "trip.totalmileage",
+            "trip.total_mileage"
         ]) ?? firstValue(inPrefix: "driving", containing: ["odometer", "total_mileage", "mileage"])
-        let odometerKm = rawOdo.map { formatUnit($0, unit: "km") }
+        let odometerKm = rawOdo.map { formatCleanNumber($0, maxDecimals: 1, unit: "km") }
 
-        let gear = firstValue(exact: [
-            "driving.gear", "driving.gearname", "driving.gear_name", "powertrain.gear"
+        let rawGear = firstValue(exact: [
+            "driving.gear", "driving.gear_name", "driving.gearname", "powertrain.gear"
         ]) ?? firstValue(inPrefix: "driving", containing: ["gear"])
+        let gear = rawGear.map { localizeEnumValue($0, subKey: "gear") }
 
         let rawSpeed = firstValue(exact: [
-            "driving.speed", "driving.speedkmh", "driving.speed_kmh", "driving.vehiclespeed"
+            "driving.speed_kmh", "driving.speed", "driving.speedkmh", "driving.vehiclespeed"
         ]) ?? firstValue(inPrefix: "driving", containing: ["speed"])
-        let speedKmh = rawSpeed.map { formatUnit($0, unit: "km/h") }
+        let speedKmh = rawSpeed.map { formatCleanNumber($0, maxDecimals: 1, unit: "km/h") }
 
         let rawCabinTemp = firstValue(exact: [
-            "climate.cabintemp", "climate.cabin_temp", "climate.interiortemp", "climate.interior_temp",
-            "climate.insidetemp", "climate.inside_temp", "climate.temp", "environment.cabintemp", "environment.cabin_temp"
+            "climate.cabin_temp_c", "climate.interior_temp_c", "climate.cabintemp", "climate.cabin_temp",
+            "climate.interiortemp", "climate.interior_temp", "climate.insidetemp", "climate.inside_temp",
+            "climate.temp_c", "climate.temp", "environment.cabin_temp_c", "environment.cabin_temp"
         ]) ?? firstValue(inPrefix: "climate", containing: ["cabin", "interior", "inside", "temp"])
-        let cabinTemp = rawCabinTemp.map { formatUnit($0, unit: "°C") }
+        let cabinTemp = rawCabinTemp.map { formatCleanNumber($0, maxDecimals: 1, unit: "°C") }
 
         let rawOutsideTemp = firstValue(exact: [
+            "environment.outside_temp_c", "environment.ambient_temp_c", "environment.exterior_temp_c",
             "environment.outsidetemp", "environment.outside_temp", "environment.ambienttemp",
             "environment.ambient_temp", "environment.exteriortemp", "environment.exterior_temp",
-            "climate.outsidetemp", "climate.outside_temp", "climate.ambienttemp", "climate.ambient_temp"
+            "climate.outside_temp_c", "climate.ambient_temp_c", "climate.outsidetemp", "climate.outside_temp"
         ]) ?? firstValue(inPrefix: "environment", containing: ["outside", "ambient", "exterior", "temp"])
-        let outsideTemp = rawOutsideTemp.map { formatUnit($0, unit: "°C") }
+        let outsideTemp = rawOutsideTemp.map { formatCleanNumber($0, maxDecimals: 1, unit: "°C") }
 
-        let suspensionHeight = firstValue(exact: [
-            "suspension.height", "suspension.level", "suspension.mode", "suspension.heightlabel", "suspension.height_label"
+        let rawSuspension = firstValue(exact: [
+            "suspension.height_label", "suspension.height_level", "suspension.height_mm",
+            "suspension.height", "suspension.level", "suspension.mode", "suspension.heightlabel"
         ]) ?? firstValue(inPrefix: "suspension", containing: ["height", "level", "mode"])
+        let suspensionHeight = rawSuspension.map { localizeEnumValue($0, subKey: "suspension") }
 
-        let chargingState = firstValue(exact: [
-            "battery.chargingstate", "battery.charging_state", "battery.chargestatus", "battery.charge_status", "battery.charging"
-        ]) ?? firstValue(inPrefix: "battery", containing: ["charg"])
+        let rawCharging = firstValue(exact: [
+            "battery.charging.state", "battery.charging.status", "battery.charging_state",
+            "battery.chargingstate", "battery.chargestatus", "battery.charge_status", "battery.charging"
+        ]) ?? firstValue(inPrefix: "battery", containing: ["charging_state", "charge_status", "charging.state", "charging"])
+        let chargingState = rawCharging.map { localizeEnumValue($0, subKey: "charging_state") }
 
         // Four-wheel tire readings
         let tireSpecs: [(id: String, title: String, aliases: [String])] = [
@@ -226,9 +284,10 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         let tires: [VehicleTireReading] = tireSpecs.map { spec in
             let pressure = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["pressure", "kpa", "bar", "psi"])
                 .map { formatTirePressure($0) }
-            let temp = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["temp", "celsius"])
-                .map { formatUnit($0, unit: "°C") }
+            let temp = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["temp", "celsius", "_c"])
+                .map { formatCleanNumber($0, maxDecimals: 1, unit: "°C") }
             let status = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["status", "warning", "alarm", "state"])
+                .map { localizeEnumValue($0, subKey: "tire_status") }
             return VehicleTireReading(
                 id: spec.id,
                 positionTitle: spec.title,
@@ -238,7 +297,7 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             )
         }
 
-        // Group all telemetry namespaces into readable sections
+        // Group all 11 official telemetry namespaces into clean Chinese sections
         let sectionCatalog: [(id: String, title: String, icon: String)] = [
             ("battery", "电池与充电", "battery.100.bolt"),
             ("tires", "四轮胎压与胎温", "car.circle"),
@@ -267,7 +326,7 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             for (rawKey, rawVal) in matching {
                 let trimmed = rawVal.trimmingCharacters(in: .whitespacesAndNewlines)
                 let subKey = String(rawKey.dropFirst(prefix.count))
-                if subKey.lowercased() == "available" { continue }
+                if shouldHideTechnicalSubKey(subKey) { continue }
                 guard isMeaningfulValue(trimmed) else { continue }
                 metrics.append(VehicleTelemetryMetric(
                     rawKey: rawKey,
@@ -285,12 +344,14 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             }
         }
 
-        // Preserve any non-empty leftover car state fields (e.g., lights/lock/version) in a compact "其他状态" section
+        // Preserve meaningful non-plumbing car/light/wallpaper state fields in Chinese
         let leftovers = flatState
             .filter { pair in
                 let lower = pair.key.lowercased()
                 let prefix = lower.split(separator: ".").first.map(String.init) ?? ""
-                return !consumedPrefixes.contains(prefix) && !lower.hasPrefix("lightlibrary")
+                return !consumedPrefixes.contains(prefix)
+                    && !lower.hasPrefix("lightlibrary")
+                    && !shouldHideTopLevelPlumbingKey(lower)
             }
             .sorted { $0.key < $1.key }
             .compactMap { pair -> VehicleTelemetryMetric? in
@@ -329,9 +390,31 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         )
     }
 
+    // MARK: - Filtering Technical / Plumbing Keys
+
     private static func isMeaningfulValue(_ value: String) -> Bool {
         let lower = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return !lower.isEmpty && lower != "null" && lower != "nil" && lower != "nan" && lower != "--"
+    }
+
+    private static func shouldHideTechnicalSubKey(_ subKey: String) -> Bool {
+        let lower = subKey.lowercased()
+        if lower == "available" || lower == "supported" || lower == "valid" || lower == "ok" {
+            return true
+        }
+        if lower.hasSuffix(".available") || lower.hasSuffix(".supported") || lower.hasSuffix(".valid") {
+            return true
+        }
+        return false
+    }
+
+    private static func shouldHideTopLevelPlumbingKey(_ lowerKey: String) -> Bool {
+        let hiddenExact: Set<String> = [
+            "ok", "t", "id", "session", "protocol", "version", "schema",
+            "configrevision", "revision", "available", "supported", "valid"
+        ]
+        if hiddenExact.contains(lowerKey) { return true }
+        return lowerKey.hasSuffix(".available") || lowerKey.hasSuffix(".revision")
     }
 
     private static func findTireField(
@@ -359,15 +442,35 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         return nil
     }
 
-    private static func formatUnit(_ raw: String, unit: String) -> String {
+    // MARK: - Clean Numeric & Unit Formatting (Removes IEEE-754 Float Artifacts)
+
+    public static func formatCleanNumber(_ raw: String, maxDecimals: Int, unit: String?) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.lowercased().contains(unit.lowercased()) {
+        guard let num = Double(trimmed), num.isFinite else {
+            if let unit, !unit.isEmpty, !trimmed.lowercased().contains(unit.lowercased()) {
+                return unit == "%" || unit == "°C" || unit == "°" ? "\(trimmed)\(unit)" : "\(trimmed) \(unit)"
+            }
             return trimmed
         }
-        if Double(trimmed) != nil {
-            return unit == "%" || unit == "°C" ? "\(trimmed)\(unit)" : "\(trimmed) \(unit)"
+        let formatted = cleanDecimalString(num, maxDecimals: maxDecimals)
+        guard let unit, !unit.isEmpty else { return formatted }
+        if unit == "%" || unit == "°C" || unit == "°" {
+            return "\(formatted)\(unit)"
         }
-        return trimmed
+        return "\(formatted) \(unit)"
+    }
+
+    private static func cleanDecimalString(_ value: Double, maxDecimals: Int) -> String {
+        let decimals = max(0, min(4, maxDecimals))
+        let factor = pow(10.0, Double(decimals))
+        let rounded = (value * factor).rounded() / factor
+        let normalized = abs(rounded) < 1e-9 ? 0.0 : rounded
+        let raw = String(format: "%.\(decimals)f", normalized)
+        if !raw.contains(".") { return raw }
+        var out = raw
+        while out.last == "0" { out.removeLast() }
+        if out.last == "." { out.removeLast() }
+        return out
     }
 
     private static func formatTirePressure(_ raw: String) -> String {
@@ -376,7 +479,7 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         if lower.contains("bar") || lower.contains("kpa") || lower.contains("psi") {
             return trimmed
         }
-        if let num = Double(trimmed) {
+        if let num = Double(trimmed), num.isFinite {
             if num > 20 {
                 return String(format: "%.0f kPa (%.2f bar)", num, num / 100.0)
             } else {
@@ -386,97 +489,626 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         return trimmed
     }
 
-    private static func friendlyMetricValue(subKey: String, value: String) -> String {
-        let lowerVal = value.lowercased()
-        if lowerVal == "true" { return "开启 / 是" }
-        if lowerVal == "false" { return "关闭 / 否" }
-        let lowerKey = subKey.lowercased()
-        if lowerKey.contains("pressure") {
-            return formatTirePressure(value)
+    private static func formatTimestampIfEpoch(_ raw: String) -> String? {
+        guard let val = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)), val > 1_500_000_000 else {
+            return nil
         }
-        if lowerKey.contains("temp") {
-            return formatUnit(value, unit: "°C")
-        }
-        if lowerKey.contains("percent") || lowerKey.hasSuffix("soc") || lowerKey.contains("soc_") {
-            return formatUnit(value, unit: "%")
-        }
-        if lowerKey.contains("odometer") || lowerKey.contains("mileage") || lowerKey.contains("range") || lowerKey.contains("distance") {
-            return formatUnit(value, unit: "km")
-        }
-        if lowerKey.contains("speed") {
-            return formatUnit(value, unit: "km/h")
-        }
-        return value
+        let seconds = val > 10_000_000_000 ? val / 1000.0 : val
+        let date = Date(timeIntervalSince1970: seconds)
+        let df = DateFormatter()
+        df.dateFormat = "MM-dd HH:mm:ss"
+        return df.string(from: date)
     }
 
-    private static func friendlyMetricLabel(namespace: String, subKey: String) -> String {
-        let exactLabels: [String: String] = [
+    // MARK: - Value Localization (Units + English Enums -> Chinese)
+
+    public static func friendlyMetricValue(subKey: String, value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerVal = trimmed.lowercased()
+        let lowerKey = subKey.lowercased()
+
+        if lowerVal == "true" { return "开启 / 是" }
+        if lowerVal == "false" { return "关闭 / 否" }
+
+        if lowerKey.hasSuffix("_at") || lowerKey.hasSuffix("timestamp") || lowerKey.hasSuffix("_ts") || lowerKey.hasSuffix("updatedat") {
+            if let formattedDate = formatTimestampIfEpoch(trimmed) {
+                return formattedDate
+            }
+        }
+
+        // Unit-based numeric formatting from key suffixes & hints
+        if let num = Double(trimmed), num.isFinite {
+            if lowerKey.hasSuffix("_kpa") || lowerKey.contains("pressure") {
+                return formatTirePressure(trimmed)
+            }
+            if lowerKey.hasSuffix("_bar") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "bar")
+            }
+            if lowerKey.hasSuffix("_kwh_per_100km") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "kWh/100km")
+            }
+            if lowerKey.hasSuffix("_l_per_100km") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "L/100km")
+            }
+            if lowerKey.hasSuffix("_kohm") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "kΩ")
+            }
+            if lowerKey.hasSuffix("_ohm") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "Ω")
+            }
+            if lowerKey.hasSuffix("_kw") || lowerKey.contains("power_kw") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "kW")
+            }
+            if lowerKey.hasSuffix("_kwh") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "kWh")
+            }
+            if lowerKey.hasSuffix("_wh") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "Wh")
+            }
+            if lowerKey.hasSuffix("_w") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "W")
+            }
+            if lowerKey.hasSuffix("_mv") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "mV")
+            }
+            if lowerKey.hasSuffix("_v") || lowerKey.contains("voltage") {
+                let decimals = (lowerKey.contains("cell") || abs(num) < 10) ? 3 : 1
+                return formatCleanNumber(trimmed, maxDecimals: decimals, unit: "V")
+            }
+            if lowerKey.hasSuffix("_a") || lowerKey.contains("current") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "A")
+            }
+            if lowerKey.hasSuffix("_pct") || lowerKey.contains("percent") || lowerKey.hasSuffix("soc") || lowerKey.contains("soc_") || lowerKey.contains("soh") || lowerKey.contains("soce") {
+                let decimals = lowerKey.contains("display") ? 1 : 2
+                return formatCleanNumber(trimmed, maxDecimals: decimals, unit: "%")
+            }
+            if lowerKey.hasSuffix("_c") || lowerKey.contains("temp") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "°C")
+            }
+            if lowerKey.hasSuffix("_kmh") || lowerKey.hasSuffix("_kph") || lowerKey.contains("speed") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "km/h")
+            }
+            if lowerKey.hasSuffix("_km") || lowerKey.contains("odometer") || lowerKey.contains("mileage") || lowerKey.contains("range") || lowerKey.contains("distance") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "km")
+            }
+            if lowerKey.hasSuffix("_mm") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "mm")
+            }
+            if lowerKey.hasSuffix("_m") || lowerKey.contains("altitude") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "m")
+            }
+            if lowerKey.hasSuffix("_l") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "L")
+            }
+            if lowerKey.hasSuffix("_rpm") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "RPM")
+            }
+            if lowerKey.hasSuffix("_nm") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "N·m")
+            }
+            if lowerKey.hasSuffix("_deg") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "°")
+            }
+            if lowerKey.hasSuffix("_sec") || lowerKey.hasSuffix("_s") || lowerKey.hasSuffix("_seconds") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "秒")
+            }
+            if lowerKey.hasSuffix("_min") || lowerKey.hasSuffix("_minutes") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "分钟")
+            }
+            if lowerKey.hasSuffix("_h") || lowerKey.hasSuffix("_hr") || lowerKey.hasSuffix("_hours") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "小时")
+            }
+            return cleanDecimalString(num, maxDecimals: 2)
+        }
+
+        // If value is already a numeric string with `%` and ugly float noise like `66.85000000000001%`
+        if trimmed.hasSuffix("%") {
+            let numPart = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
+            if Double(numPart) != nil {
+                return formatCleanNumber(numPart, maxDecimals: 2, unit: "%")
+            }
+        }
+
+        return localizeEnumValue(trimmed, subKey: lowerKey)
+    }
+
+    public static func localizeEnumValue(_ value: String, subKey: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let norm = trimmed.lowercased().replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
+
+        if subKey.contains("gear") {
+            switch norm {
+            case "p", "park", "parking": return "P 挡（驻车）"
+            case "r", "reverse": return "R 挡（倒车）"
+            case "n", "neutral": return "N 挡（空挡）"
+            case "d", "drive": return "D 挡（前进）"
+            case "m", "manual": return "M 挡（手动）"
+            case "s", "sport": return "S 挡（运动）"
+            default: break
+            }
+        }
+
+        let enumMap: [String: String] = [
+            "idle": "空闲",
+            "standby": "待机",
+            "ready": "就绪",
+            "not_charging": "未充电",
+            "unplugged": "未插枪",
+            "disconnected": "未连接",
+            "connected": "已连接",
+            "plugged": "已插枪",
+            "charging": "充电中",
+            "ac_charging": "交流慢充中",
+            "slow_charging": "慢充中",
+            "dc_charging": "直流快充中",
+            "fast_charging": "快充中",
+            "discharging": "对外放电中",
+            "v2l": "对外放电 (V2L)",
+            "full": "已充满",
+            "charge_complete": "充电完成",
+            "complete": "已完成",
+            "completed": "已完成",
+            "scheduled": "预约充电中",
+            "waiting": "等待中",
+            "normal": "正常 / 标准",
+            "standard": "标准",
+            "comfort": "舒适",
+            "sport": "运动",
+            "dynamic": "动态",
+            "eco": "经济",
+            "economy": "经济",
+            "snow": "雪地",
+            "offroad": "越野",
+            "off_road": "越野",
+            "sand": "沙地",
+            "mud": "泥地",
+            "hybrid": "智能混动",
+            "smart": "智能模式",
+            "ev": "纯电优先",
+            "pure_ev": "纯电模式",
+            "electric": "纯电",
+            "fuel": "燃油优先",
+            "performance": "性能模式",
+            "custom": "自定义",
+            "individual": "个性化",
+            "auto": "自动",
+            "manual": "手动",
+            "on": "开启",
+            "off": "关闭",
+            "active": "运行中",
+            "inactive": "未启用",
+            "running": "运行中",
+            "stopped": "已停止",
+            "paused": "已暂停",
+            "open": "开启",
+            "closed": "关闭",
+            "locked": "已锁车",
+            "unlocked": "未锁车",
+            "ok": "正常",
+            "good": "良好",
+            "healthy": "健康",
+            "warning": "预警",
+            "warn": "预警",
+            "alarm": "告警",
+            "alert": "告警",
+            "fault": "故障",
+            "error": "异常",
+            "critical": "严重告警",
+            "low": "偏低 / 低",
+            "medium": "中等",
+            "mid": "中等",
+            "high": "偏高 / 高",
+            "very_low": "极低 / 迎宾",
+            "very_high": "极高",
+            "entry": "迎宾高度",
+            "heating": "加热中",
+            "cooling": "制冷中",
+            "ventilation": "通风中",
+            "recirculate": "内循环",
+            "fresh": "外循环",
+            "fresh_air": "外循环",
+            "park": "驻车",
+            "driving": "行驶中",
+            "unknown": "未知",
+            "unavailable": "暂不可用",
+            "none": "无"
+        ]
+        return enumMap[norm] ?? trimmed
+    }
+
+    // MARK: - Comprehensive Chinese Key Label Translator
+
+    public static func friendlyMetricLabel(namespace: String, subKey: String) -> String {
+        let lower = subKey.lowercased()
+
+        // 1. Exact full sub-key matches (highest precision, matches real Lynk & Co 900 vehicle_info schema)
+        let exactFullLabels: [String: String] = [
+            // High-voltage battery (verified from real Lynk & Co 900 screenshot)
+            "high_voltage.cell_max_v": "高压电芯最高电压",
+            "high_voltage.cell_min_v": "高压电芯最低电压",
+            "high_voltage.cell_diff_mv": "高压电芯压差",
+            "high_voltage.cell_delta_v": "高压电芯压差",
+            "high_voltage.charge_limit_kw": "高压最大允许充电功率",
+            "high_voltage.discharge_limit_kw": "高压最大允许放电功率",
+            "high_voltage.current_a": "高压电池实时电流",
+            "high_voltage.voltage_v": "高压电池总电压",
+            "high_voltage.pack_voltage_v": "高压电池总电压",
+            "high_voltage.power_kw": "高压电池实时功率",
+            "high_voltage.display_soc_pct": "高压电池表显电量",
+            "high_voltage.soc_pct": "高压电池真实电量 (SOC)",
+            "high_voltage.soce_pct": "高压电池可用能量比 (SOCE)",
+            "high_voltage.soh_pct": "高压电池健康度 (SOH)",
+            "high_voltage.energy_condition_pct": "高压电池健康度",
+            "high_voltage.insulation_kohm": "高压系统绝缘阻值",
+            "high_voltage.remaining_kwh": "高压电池剩余电量",
+            "high_voltage.usable_kwh": "高压电池可用容量",
+            "high_voltage.capacity_kwh": "高压电池标称容量",
+            "high_voltage.temp_max_c": "高压电芯最高温度",
+            "high_voltage.temp_min_c": "高压电芯最低温度",
+            "high_voltage.temp_avg_c": "高压电池平均温度",
+            "high_voltage.max_temp_c": "高压电芯最高温度",
+            "high_voltage.min_temp_c": "高压电芯最低温度",
+            "high_voltage.ev_range_km": "纯电剩余续航",
+            "high_voltage.range_km": "纯电剩余续航",
+            // Low-voltage 12V battery
+            "low_voltage.voltage_v": "低压 12V 蓄电池电压",
+            "low_voltage.soc_pct": "低压 12V 蓄电池电量",
+            "low_voltage.soh_pct": "低压 12V 蓄电池健康度",
+            "low_voltage.current_a": "低压 12V 蓄电池电流",
+            "low_voltage.temp_c": "低压 12V 蓄电池温度",
+            "low_voltage.state": "低压 12V 蓄电池状态",
+            "low_voltage.status": "低压 12V 蓄电池状态",
+            // Charging
+            "charging.state": "充电状态",
+            "charging.status": "充电状态",
+            "charging.power_kw": "实时充电功率",
+            "charging.current_a": "实时充电电流",
+            "charging.voltage_v": "实时充电电压",
+            "charging.remaining_min": "预计剩余充电时间",
+            "charging.remaining_minutes": "预计剩余充电时间",
+            "charging.target_soc_pct": "目标充电电量上限",
+            "charging.gun_connected": "充电枪连接状态",
+            "charging.plug_status": "充电枪状态",
+            "charging.ac_connected": "交流慢充枪连接",
+            "charging.dc_connected": "直流快充枪连接",
+            "charging.port_open": "充电口盖状态",
+            // Flat common keys
             "soc": "电池电量",
+            "soc_pct": "电池电量 (SOC)",
+            "display_soc_pct": "表显电量",
+            "soh_pct": "电池健康度",
+            "soce_pct": "可用能量比",
             "level": "电量 / 液位",
-            "percent": "电量百分比",
+            "percent": "百分比",
             "range": "续航里程",
+            "range_km": "续航里程",
             "evrange": "纯电续航",
             "ev_range": "纯电续航",
+            "ev_range_km": "纯电续航",
             "totalrange": "综合续航",
             "total_range": "综合续航",
+            "total_range_km": "综合续航",
             "fuellevel": "燃油液位",
             "fuel_level": "燃油液位",
+            "fuel_level_pct": "剩余油量",
+            "fuel_pct": "剩余油量",
+            "fuel_volume_l": "剩余油箱容积",
             "fuelrange": "燃油续航",
             "fuel_range": "燃油续航",
+            "fuel_range_km": "燃油续航",
             "charging": "充电状态",
             "chargingstate": "充电状态",
             "charging_state": "充电状态",
-            "voltage": "电池电压",
-            "current": "电池电流",
+            "voltage": "电压",
+            "voltage_v": "电压",
+            "current": "电流",
+            "current_a": "电流",
             "power": "实时功率",
+            "power_kw": "实时功率",
             "odometer": "总里程",
+            "odometer_km": "总里程",
             "totalmileage": "总里程",
             "total_mileage": "总里程",
+            "total_mileage_km": "总里程",
             "mileage": "行驶里程",
+            "mileage_km": "行驶里程",
             "speed": "当前车速",
+            "speed_kmh": "当前车速",
             "gear": "当前档位",
+            "gear_name": "当前档位",
             "drivemode": "驾驶模式",
             "drive_mode": "驾驶模式",
+            "regen_level": "能量回收等级",
             "cabintemp": "车内温度",
             "cabin_temp": "车内温度",
+            "cabin_temp_c": "车内温度",
             "interiortemp": "车内温度",
             "interior_temp": "车内温度",
+            "interior_temp_c": "车内温度",
             "outsidetemp": "车外温度",
             "outside_temp": "车外温度",
+            "outside_temp_c": "车外温度",
             "ambienttemp": "环境温度",
             "ambient_temp": "环境温度",
+            "ambient_temp_c": "环境温度",
             "targettemp": "设定温度",
             "target_temp": "设定温度",
-            "fanspeed": "风速档位",
-            "fan_speed": "风速档位",
+            "target_temp_c": "设定温度",
+            "driver_temp_c": "主驾设定温度",
+            "passenger_temp_c": "副驾设定温度",
+            "rear_temp_c": "后排设定温度",
+            "fanspeed": "风量档位",
+            "fan_speed": "风量档位",
+            "ac_on": "空调压缩机开关",
+            "hvac_on": "空调总开关",
             "height": "悬架高度",
+            "height_mm": "悬架高度",
+            "height_level": "悬架高度档位",
+            "damper_mode": "减振阻尼模式",
             "mode": "当前模式",
             "locked": "锁车状态",
             "playing": "灯语播放中",
-            "active": "当前激活项"
+            "active": "当前激活项",
+            "lights.playing": "灯语播放状态",
+            "lights.mode": "当前灯语模式",
+            "lights.scene": "当前灯语场景",
+            "wallpaper.active": "车机动态壁纸状态",
+            "wallpaper.enabled": "车机壁纸开关",
+            "dashcam.recording": "行车记录仪录制状态"
         ]
-        let lower = subKey.lowercased()
-        if let mapped = exactLabels[lower] {
+        if let mapped = exactFullLabels[lower] {
             return mapped
         }
-        // Replace common tire prefixes nicely
-        let pretty = subKey
-            .replacingOccurrences(of: "front_left", with: "左前")
-            .replacingOccurrences(of: "frontLeft", with: "左前")
-            .replacingOccurrences(of: "front_right", with: "右前")
-            .replacingOccurrences(of: "frontRight", with: "右前")
-            .replacingOccurrences(of: "rear_left", with: "左后")
-            .replacingOccurrences(of: "rearLeft", with: "左后")
-            .replacingOccurrences(of: "rear_right", with: "右后")
-            .replacingOccurrences(of: "rearRight", with: "右后")
-            .replacingOccurrences(of: "pressure", with: "胎压")
-            .replacingOccurrences(of: "Pressure", with: "胎压")
-            .replacingOccurrences(of: "temperature", with: "温度")
-            .replacingOccurrences(of: "Temperature", with: "温度")
-            .replacingOccurrences(of: "temp", with: "温度")
-            .replacingOccurrences(of: "Temp", with: "温度")
-            .replacingOccurrences(of: ".", with: " · ")
-            .replacingOccurrences(of: "_", with: " ")
-        return pretty
+
+        // 2. Token-by-token automotive Chinese translator (handles ANY nested snake_case / camelCase key cleanly!)
+        let unitSuffixTokens: Set<String> = [
+            "v", "mv", "a", "kw", "w", "kwh", "wh", "pct", "percent",
+            "kohm", "ohm", "kpa", "bar", "psi", "c", "celsius",
+            "km", "m", "mm", "kmh", "kph", "l", "ml", "rpm", "nm",
+            "deg", "s", "sec", "seconds", "min", "minutes", "h", "hr", "hours"
+        ]
+
+        let tokenMap: [String: String] = [
+            "high": "高",
+            "low": "低",
+            "voltage": "电压",
+            "high_voltage": "高压电池",
+            "low_voltage": "低压电池",
+            "hv": "高压",
+            "lv": "低压",
+            "battery": "电池",
+            "pack": "电池包",
+            "cell": "电芯",
+            "cells": "电芯",
+            "max": "最高",
+            "min": "最低",
+            "avg": "平均",
+            "average": "平均",
+            "diff": "差值",
+            "delta": "差值",
+            "charge": "充电",
+            "charging": "充电",
+            "discharge": "放电",
+            "discharging": "放电",
+            "limit": "上限",
+            "max_limit": "上限",
+            "current": "电流",
+            "power": "功率",
+            "display": "表显",
+            "real": "真实",
+            "actual": "实际",
+            "soc": "电量",
+            "soce": "可用能量比",
+            "soh": "健康度",
+            "energy": "能量",
+            "condition": "健康度",
+            "health": "健康度",
+            "insulation": "绝缘阻值",
+            "resistance": "阻值",
+            "capacity": "容量",
+            "usable": "可用",
+            "remaining": "剩余",
+            "remain": "剩余",
+            "range": "续航",
+            "ev": "纯电",
+            "electric": "纯电",
+            "fuel": "燃油",
+            "oil": "机油",
+            "hybrid": "混动",
+            "combined": "综合",
+            "total": "总计",
+            "odometer": "总里程",
+            "mileage": "里程",
+            "distance": "距离",
+            "trip": "行程",
+            "since": "自",
+            "start": "启动",
+            "last": "上次",
+            "recent": "近期",
+            "daily": "日均",
+            "speed": "车速",
+            "gear": "档位",
+            "drive": "驾驶",
+            "driving": "行驶",
+            "mode": "模式",
+            "state": "状态",
+            "status": "状态",
+            "level": "等级",
+            "height": "高度",
+            "suspension": "悬架",
+            "damper": "阻尼",
+            "stiffness": "软硬",
+            "front": "前",
+            "rear": "后",
+            "left": "左",
+            "right": "右",
+            "fl": "左前",
+            "fr": "右前",
+            "rl": "左后",
+            "rr": "右后",
+            "front_left": "左前轮",
+            "front_right": "右前轮",
+            "rear_left": "左后轮",
+            "rear_right": "右后轮",
+            "tire": "轮胎",
+            "tires": "轮胎",
+            "pressure": "胎压",
+            "temp": "温度",
+            "temperature": "温度",
+            "thermal": "热管理",
+            "coolant": "冷却液",
+            "inlet": "进水口",
+            "outlet": "出水口",
+            "cabin": "车内",
+            "interior": "车内",
+            "inside": "车内",
+            "outside": "车外",
+            "exterior": "车外",
+            "ambient": "环境",
+            "climate": "空调",
+            "hvac": "空调",
+            "ac": "空调",
+            "fan": "风量",
+            "blower": "鼓风机",
+            "defrost": "除霜",
+            "circulation": "循环",
+            "recirculation": "内循环",
+            "driver": "主驾",
+            "passenger": "副驾",
+            "seat": "座椅",
+            "heat": "加热",
+            "heating": "加热",
+            "heater": "加热器",
+            "vent": "通风",
+            "ventilation": "通风",
+            "cooling": "制冷",
+            "steering": "方向盘",
+            "angle": "转角",
+            "brake": "制动",
+            "accel": "加速",
+            "pedal": "踏板",
+            "regen": "能量回收",
+            "engine": "发动机",
+            "motor": "电机",
+            "inverter": "逆变器",
+            "compressor": "压缩机",
+            "pump": "水泵",
+            "heat_pump": "热泵",
+            "ptc": "PTC加热",
+            "precondition": "预温控",
+            "preconditioning": "电池预热",
+            "consumption": "能耗",
+            "usage": "消耗",
+            "efficiency": "效率",
+            "score": "评分",
+            "rating": "评级",
+            "cycle": "循环",
+            "cycles": "循环次数",
+            "count": "次数",
+            "duration": "时长",
+            "time": "时间",
+            "updated": "更新",
+            "synced": "同步",
+            "target": "目标",
+            "warning": "预警",
+            "alarm": "告警",
+            "fault": "故障",
+            "leak": "漏气",
+            "lock": "车锁",
+            "locked": "锁车",
+            "door": "车门",
+            "window": "车窗",
+            "trunk": "后备箱",
+            "hood": "前机盖",
+            "gun": "充电枪",
+            "plug": "充电枪",
+            "port": "充电口",
+            "connected": "连接",
+            "altitude": "海拔",
+            "barometric": "大气压",
+            "light": "光照",
+            "lights": "灯语",
+            "scene": "场景",
+            "wallpaper": "壁纸",
+            "dashcam": "记录仪",
+            "air": "空气",
+            "quality": "质量",
+            "pm25": "PM2.5",
+            "aqi": "空气指数",
+            "auto": "自动",
+            "hold": "驻车",
+            "epb": "电子手刹",
+            "park": "驻车",
+            "parking": "驻车",
+            "ready": "就绪",
+            "on": "开关",
+            "enabled": "启用",
+            "active": "激活",
+            "per": "每",
+            "100km": "百公里",
+            "accessory": "附件",
+            "care": "温控",
+            "insight": "洞察",
+            "insights": "洞察",
+            "summary": "摘要",
+            "tip": "建议",
+            "tips": "建议"
+        ]
+
+        // Convert camelCase to snake_case first, then split by `.`
+        let snake = camelToSnake(subKey).lowercased()
+        let segments = snake.split(separator: ".").map(String.init)
+        var translatedSegments: [String] = []
+
+        for seg in segments {
+            if let directSeg = tokenMap[seg] {
+                translatedSegments.append(directSeg)
+                continue
+            }
+            let rawTokens = seg.split(separator: "_").map(String.init)
+            // Strip pure trailing unit tokens (units are already shown cleanly on the value!)
+            var tokens = rawTokens
+            while tokens.count > 1, let last = tokens.last, unitSuffixTokens.contains(last) {
+                tokens.removeLast()
+            }
+            var pieces: [String] = []
+            var idx = 0
+            while idx < tokens.count {
+                if idx + 1 < tokens.count {
+                    let bigram = "\(tokens[idx])_\(tokens[idx + 1])"
+                    if let hit = tokenMap[bigram] {
+                        pieces.append(hit)
+                        idx += 2
+                        continue
+                    }
+                }
+                let tok = tokens[idx]
+                if let hit = tokenMap[tok] {
+                    pieces.append(hit)
+                } else if !unitSuffixTokens.contains(tok) {
+                    pieces.append(tok)
+                }
+                idx += 1
+            }
+            if !pieces.isEmpty {
+                translatedSegments.append(pieces.joined())
+            }
+        }
+
+        let joined = translatedSegments.joined(separator: " · ")
+        return joined.isEmpty ? subKey : joined
+    }
+
+    private static func camelToSnake(_ input: String) -> String {
+        var result = ""
+        var prevWasLowerOrDigit = false
+        for ch in input {
+            if ch.isUppercase && prevWasLowerOrDigit {
+                result.append("_")
+            }
+            result.append(ch)
+            prevWasLowerOrDigit = ch.isLowercase || ch.isNumber
+        }
+        return result
     }
 }
