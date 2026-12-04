@@ -59,17 +59,21 @@ final class RemoteViewClient: ObservableObject {
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var urlSession: URLSession?
+    private var connectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var talkTimerTask: Task<Void, Never>?
     private var sessionId: String = ""
     private var activeBindingId: String?
+    private var activeAttemptId: UUID?
     private var pendingIceServers: [RemoteICEServer] = []
     private var authSent = false
     private var logHandler: ((String, Bool) -> Void)?
 
     func start(bindingId: String, quality: Int, onLog: ((String, Bool) -> Void)? = nil) {
         stop(reason: "RESTART", sendBye: false)
+        let attemptId = UUID()
+        activeAttemptId = attemptId
         activeBindingId = bindingId
         selectedQuality = quality
         logHandler = onLog
@@ -82,20 +86,22 @@ final class RemoteViewClient: ObservableObject {
         authSent = false
         onLog?("发起远程查看会话（quality=\(quality)）…", false)
 
-        Task {
+        connectTask = Task { [weak self] in
+            guard let self else { return }
             do {
                 let (ticket, _) = try await MobileAPIClient.shared.requestRTCSession(
                     bindingId: bindingId,
                     purpose: "view",
                     quality: quality
                 )
-                guard self.activeBindingId == bindingId else { return }
+                guard !Task.isCancelled, self.activeAttemptId == attemptId, self.activeBindingId == bindingId else { return }
                 self.remotePlan = ticket.remotePlan
                 self.dailyRemainingSec = ticket.dailyRemainingSec
                 self.sessionRemainingSec = min(ticket.dailyRemainingSec, ticket.sessionLimitSec)
                 self.sessionId = UUID().uuidString.lowercased()
-                self.openWebSocket(url: ticket.wsURL, token: ticket.wsToken, onLog: onLog)
+                self.openWebSocket(url: ticket.wsURL, token: ticket.wsToken, attemptId: attemptId, onLog: onLog)
             } catch {
+                guard !Task.isCancelled, self.activeAttemptId == attemptId else { return }
                 self.phase = .error(error.localizedDescription)
                 self.statusDetail = error.localizedDescription
                 onLog?("远程查看票据申请失败：\(error.localizedDescription)", true)
@@ -105,6 +111,9 @@ final class RemoteViewClient: ObservableObject {
 
     func stop(reason: String = "USER_EXIT", sendBye: Bool = true) {
         stopTalkback(detail: nil)
+        activeAttemptId = nil
+        connectTask?.cancel()
+        connectTask = nil
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: reason) {
             ws.send(.string(bye)) { _ in }
@@ -249,7 +258,8 @@ final class RemoteViewClient: ObservableObject {
 
     // MARK: - WebSocket Signaling
 
-    private func openWebSocket(url: URL, token: String, onLog: ((String, Bool) -> Void)?) {
+    private func openWebSocket(url: URL, token: String, attemptId: UUID, onLog: ((String, Bool) -> Void)?) {
+        guard activeAttemptId == attemptId else { return }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         let session = URLSession(configuration: config)
@@ -264,14 +274,15 @@ final class RemoteViewClient: ObservableObject {
         task.resume()
 
         receiveTask = Task { [weak self] in
-            await self?.receiveLoop(task: task, onLog: onLog)
+            await self?.receiveLoop(task: task, attemptId: attemptId, onLog: onLog)
         }
     }
 
-    private func receiveLoop(task: URLSessionWebSocketTask, onLog: ((String, Bool) -> Void)?) async {
-        while !Task.isCancelled {
+    private func receiveLoop(task: URLSessionWebSocketTask, attemptId: UUID, onLog: ((String, Bool) -> Void)?) async {
+        while !Task.isCancelled && activeAttemptId == attemptId {
             do {
                 let message = try await task.receive()
+                guard !Task.isCancelled, activeAttemptId == attemptId else { break }
                 switch message {
                 case .string(let text):
                     handleIncomingText(text, onLog: onLog)
@@ -283,7 +294,7 @@ final class RemoteViewClient: ObservableObject {
                     break
                 }
             } catch {
-                if !Task.isCancelled, activeBindingId != nil {
+                if !Task.isCancelled, activeAttemptId == attemptId, activeBindingId != nil {
                     stopTalkback(detail: nil)
                     phase = .error("远程查看信令中断：\(error.localizedDescription)")
                     statusDetail = "视频信令已断开：\(error.localizedDescription)"
@@ -427,13 +438,14 @@ final class RemoteViewClient: ObservableObject {
 
     private func preparePeerConnection(iceServers: [RemoteICEServer], onLog: ((String, Bool) -> Void)?) {
         #if canImport(WebRTC)
+        guard let attemptId = activeAttemptId else { return }
         rtcBridge?.close()
         let bridge = WebRTCPeerBridge(
             iceServers: iceServers,
             initialRemoteAudioEnabled: remoteAudioEnabled,
             onLocalCandidate: { [weak self] candidate, sdpMid, index in
                 Task { @MainActor in
-                    guard let self, let ws = self.webSocketTask,
+                    guard let self, self.activeAttemptId == attemptId, let ws = self.webSocketTask,
                           let msg = RemoteViewCodec.iceCandidateMessage(
                               session: self.sessionId,
                               candidate: candidate,
@@ -446,7 +458,7 @@ final class RemoteViewClient: ObservableObject {
             },
             onReoffer: { [weak self] sdp in
                 Task { @MainActor in
-                    guard let self, let ws = self.webSocketTask,
+                    guard let self, self.activeAttemptId == attemptId, let ws = self.webSocketTask,
                           let msg = RemoteViewCodec.reofferMessage(session: self.sessionId, sdp: sdp)
                     else { return }
                     ws.send(.string(msg)) { _ in }
@@ -455,7 +467,7 @@ final class RemoteViewClient: ObservableObject {
             },
             onVideoTrack: { [weak self] track in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.activeAttemptId == attemptId else { return }
                     self.remoteVideoTrack = track
                     self.phase = .streaming
                     self.statusDetail = "已接通实时视频流。"
@@ -464,7 +476,7 @@ final class RemoteViewClient: ObservableObject {
             },
             onIceStateChange: { [weak self] stateText, isConnected in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.activeAttemptId == attemptId else { return }
                     self.iceStateSummary = stateText
                     if isConnected && self.phase == .negotiating {
                         self.phase = .streaming
@@ -481,12 +493,13 @@ final class RemoteViewClient: ObservableObject {
 
     private func handleRemoteOffer(sdp: String, onLog: ((String, Bool) -> Void)?) {
         #if canImport(WebRTC)
+        guard let attemptId = activeAttemptId else { return }
         if rtcBridge == nil {
             preparePeerConnection(iceServers: pendingIceServers, onLog: onLog)
         }
         rtcBridge?.handleOffer(sdp: sdp) { [weak self] result in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.activeAttemptId == attemptId else { return }
                 switch result {
                 case .success(let answerSdp):
                     if let ws = self.webSocketTask,

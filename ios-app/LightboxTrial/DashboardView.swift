@@ -63,7 +63,7 @@ struct DashboardView: View {
 
                             QuickActionCard(
                                 title: "灯语创作工作室",
-                                subtitle: "246×8 / 364×28 像素与动效",
+                                subtitle: "364×28 / 246×8 像素与动效",
                                 systemImage: "wand.and.stars",
                                 accent: .pink
                             ) {

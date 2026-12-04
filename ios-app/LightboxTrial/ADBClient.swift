@@ -57,9 +57,40 @@ struct ADBDeviceInfo: Equatable, Sendable {
     let users: [AndroidUserProfile]
 }
 
+private actor ADBStreamGate {
+    private var locked = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !locked {
+            locked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            locked = false
+        } else {
+            let next = waiters.removeFirst()
+            next.resume()
+        }
+    }
+}
+
+struct ADBUninstallReport: Sendable {
+    let output: String
+    let verifiedClean: Bool
+    let hadTransportError: Bool
+}
+
 final class ADBConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "app.xuewan.adb.session")
+    private let streamGate = ADBStreamGate()
     private var protocolVersion: UInt32 = ADBMessage.legacyVersion
     private var peerMaxData: Int = 4096
     private var nextLocalId: UInt32 = 1
@@ -69,6 +100,18 @@ final class ADBConnection: @unchecked Sendable {
 
     let endpoint: LocalEndpoint
     private(set) var banner: ADBDeviceBanner = ADBDeviceBanner(payload: Data())
+
+    private func withStreamLock<T>(_ body: () async throws -> T) async throws -> T {
+        await streamGate.acquire()
+        do {
+            let result = try await body()
+            await streamGate.release()
+            return result
+        } catch {
+            await streamGate.release()
+            throw error
+        }
+    }
 
     var isAlive: Bool {
         stateLock.lock()
@@ -232,25 +275,27 @@ final class ADBConnection: @unchecked Sendable {
     }
 
     func runShell(_ command: String, timeout: TimeInterval = 30) async throws -> String {
-        let localId = allocateLocalId()
-        let remoteId = try await openStream(localId: localId, destination: "shell:\(command)", timeout: 10)
-        var collected = Data()
+        try await withStreamLock {
+            let localId = allocateLocalId()
+            let remoteId = try await openStream(localId: localId, destination: "shell:\(command)", timeout: 10)
+            var collected = Data()
 
-        while true {
-            try Task.checkCancellation()
-            let msg = try await readMessage(timeout: timeout)
-            guard msg.arg1 == localId else { continue }
-            switch msg.command {
-            case .wrte:
-                collected.append(msg.payload)
-                try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
-            case .clse:
-                try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
-                return String(decoding: collected, as: UTF8.self)
-            case .okay:
-                continue
-            default:
-                continue
+            while true {
+                try Task.checkCancellation()
+                let msg = try await readMessage(timeout: timeout)
+                guard msg.arg1 == localId else { continue }
+                switch msg.command {
+                case .wrte:
+                    collected.append(msg.payload)
+                    try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
+                case .clse:
+                    try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
+                    return String(decoding: collected, as: UTF8.self)
+                case .okay:
+                    continue
+                default:
+                    continue
+                }
             }
         }
     }
@@ -324,28 +369,50 @@ final class ADBConnection: @unchecked Sendable {
     func uninstallPackageCompletely(
         packageName: String,
         knownUsers: [AndroidUserProfile]
-    ) async throws -> String {
+    ) async throws -> ADBUninstallReport {
         let allowed = Set(OfficialCarPackageKind.allCases.map(\.expectedPackageName))
         guard allowed.contains(packageName) else {
             throw ADBClientError.streamRejected("仅允许清理学玩 LIGHTBOX 相关包名：\(packageName)")
         }
         var lines: [String] = []
+        var hadTransportError = false
         let userIds = Set(knownUsers.map(\.id) + [0, 12, 13, 100]).sorted()
         for uid in userIds {
-            let out = (try? await runShell("pm uninstall --user \(uid) \(packageName) 2>&1", timeout: 15)) ?? ""
-            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                lines.append("user \(uid): \(trimmed)")
+            do {
+                let out = try await runShell("pm uninstall --user \(uid) \(packageName) 2>&1", timeout: 15)
+                let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                lines.append("user \(uid): \(trimmed.isEmpty ? "无输出" : trimmed)")
+            } catch {
+                hadTransportError = true
+                lines.append("user \(uid): 通信中断（\(error.localizedDescription)）")
             }
         }
-        let globalOut = (try? await runShell("pm uninstall \(packageName) 2>&1", timeout: 20)) ?? ""
-        let trimmedGlobal = globalOut.trimmingCharacters(in: .whitespacesAndNewlines)
-        lines.append("全局残留清理: \(trimmedGlobal.isEmpty ? "无输出" : trimmedGlobal)")
+        do {
+            let globalOut = try await runShell("pm uninstall \(packageName) 2>&1", timeout: 20)
+            let trimmedGlobal = globalOut.trimmingCharacters(in: .whitespacesAndNewlines)
+            lines.append("全局残留清理: \(trimmedGlobal.isEmpty ? "无输出" : trimmedGlobal)")
+        } catch {
+            hadTransportError = true
+            lines.append("全局残留清理: 通信中断（\(error.localizedDescription)）")
+        }
 
-        let checkOut = (try? await runShell("pm list packages -u \(packageName) 2>&1", timeout: 10)) ?? ""
-        let stillPresent = checkOut.contains("package:\(packageName)")
-        lines.append(stillPresent ? "检查结果：系统仍存在包记录（\(checkOut.trimmingCharacters(in: .whitespacesAndNewlines))）" : "检查结果：已彻底清理干净，可以重新安装官方原版。")
-        return lines.joined(separator: "\n")
+        do {
+            let checkOut = try await runShell("pm list packages -u \(packageName) 2>&1", timeout: 10)
+            let stillPresent = checkOut.contains("package:\(packageName)")
+            if stillPresent {
+                lines.append("检查结果：系统仍存在包记录（\(checkOut.trimmingCharacters(in: .whitespacesAndNewlines))）")
+                return ADBUninstallReport(output: lines.joined(separator: "\n"), verifiedClean: false, hadTransportError: hadTransportError)
+            } else if hadTransportError {
+                lines.append("检查结果：复查确认当前无包记录（但部分空间清理时曾出现通信报错，建议核对上方明细）。")
+                return ADBUninstallReport(output: lines.joined(separator: "\n"), verifiedClean: true, hadTransportError: true)
+            } else {
+                lines.append("检查结果：已彻底清理干净，可以重新安装官方原版。")
+                return ADBUninstallReport(output: lines.joined(separator: "\n"), verifiedClean: true, hadTransportError: false)
+            }
+        } catch {
+            lines.append("检查结果：结果未知（复查时连接中断：\(error.localizedDescription)，请重连车机后再次核验）")
+            return ADBUninstallReport(output: lines.joined(separator: "\n"), verifiedClean: false, hadTransportError: true)
+        }
     }
 
     /// Lists third-party apps (and uninstalled residue) for the selected Android user space.
@@ -512,68 +579,70 @@ final class ADBConnection: @unchecked Sendable {
         remotePath: String,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws {
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
+        try await withStreamLock {
+            let handle = try FileHandle(forReadingFrom: fileURL)
+            defer { try? handle.close() }
 
-        let localId = allocateLocalId()
-        let remoteId = try await openStream(localId: localId, destination: "sync:", timeout: 10)
-        var incomingBuffer = Data()
+            let localId = allocateLocalId()
+            let remoteId = try await openStream(localId: localId, destination: "sync:", timeout: 10)
+            var incomingBuffer = Data()
 
-        try await sendSyncBytes(
-            ADBSyncProtocol.sendHeader(remotePath: remotePath),
-            localId: localId,
-            remoteId: remoteId,
-            incomingBuffer: &incomingBuffer
-        )
-
-        var sentBytes: Int64 = 0
-        let chunkLimit = min(ADBSyncProtocol.maxDataChunkSize, max(4096, peerMaxData - 8))
-        while let chunk = try handle.read(upToCount: chunkLimit), !chunk.isEmpty {
-            try Task.checkCancellation()
             try await sendSyncBytes(
-                ADBSyncProtocol.dataChunk(chunk),
+                ADBSyncProtocol.sendHeader(remotePath: remotePath),
                 localId: localId,
                 remoteId: remoteId,
                 incomingBuffer: &incomingBuffer
             )
-            sentBytes += Int64(chunk.count)
-            onProgress(sentBytes, totalBytes)
-        }
 
-        let mtime = UInt32(Date().timeIntervalSince1970)
-        try await sendSyncBytes(
-            ADBSyncProtocol.done(mtime: mtime),
-            localId: localId,
-            remoteId: remoteId,
-            incomingBuffer: &incomingBuffer
-        )
-
-        while true {
-            let status = ADBSyncProtocol.parseStatus(incomingBuffer)
-            switch status {
-            case .okay:
-                try? await sendSyncBytes(
-                    ADBSyncProtocol.quit(),
+            var sentBytes: Int64 = 0
+            let chunkLimit = min(ADBSyncProtocol.maxDataChunkSize, max(4096, peerMaxData - 8))
+            while let chunk = try handle.read(upToCount: chunkLimit), !chunk.isEmpty {
+                try Task.checkCancellation()
+                try await sendSyncBytes(
+                    ADBSyncProtocol.dataChunk(chunk),
                     localId: localId,
                     remoteId: remoteId,
                     incomingBuffer: &incomingBuffer
                 )
-                try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
-                return
-            case .fail(let reason):
-                try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
-                throw ADBClientError.syncFailed(reason)
-            case .incomplete:
-                let msg = try await readMessage(timeout: 20)
-                guard msg.arg1 == localId else { continue }
-                switch msg.command {
-                case .wrte:
-                    incomingBuffer.append(msg.payload)
-                    try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
-                case .clse:
-                    throw ADBClientError.streamClosed
-                default:
-                    continue
+                sentBytes += Int64(chunk.count)
+                onProgress(sentBytes, totalBytes)
+            }
+
+            let mtime = UInt32(Date().timeIntervalSince1970)
+            try await sendSyncBytes(
+                ADBSyncProtocol.done(mtime: mtime),
+                localId: localId,
+                remoteId: remoteId,
+                incomingBuffer: &incomingBuffer
+            )
+
+            while true {
+                let status = ADBSyncProtocol.parseStatus(incomingBuffer)
+                switch status {
+                case .okay:
+                    try? await sendSyncBytes(
+                        ADBSyncProtocol.quit(),
+                        localId: localId,
+                        remoteId: remoteId,
+                        incomingBuffer: &incomingBuffer
+                    )
+                    try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
+                    return
+                case .fail(let reason):
+                    try? await send(ADBMessage.close(localId: localId, remoteId: remoteId))
+                    throw ADBClientError.syncFailed(reason)
+                case .incomplete:
+                    let msg = try await readMessage(timeout: 20)
+                    guard msg.arg1 == localId else { continue }
+                    switch msg.command {
+                    case .wrte:
+                        incomingBuffer.append(msg.payload)
+                        try await send(ADBMessage.okay(localId: localId, remoteId: remoteId))
+                    case .clse:
+                        throw ADBClientError.streamClosed
+                    default:
+                        continue
+                    }
                 }
             }
         }

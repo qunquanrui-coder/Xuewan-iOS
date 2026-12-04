@@ -133,11 +133,7 @@ jobs:
           > **提示**：如后台续签卡住，可在 **SideStore → Settings** 关闭 **On-Device Anisette**；若超过 7 天过期无法打开，**切勿卸载**，用电脑覆盖重装一次 SideStore 再刷新即可完整保留数据。也可使用免费电脑方案 **AltStore Classic** 或 **Sideloadly**（同 Wi-Fi 自动续签）。
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              "$RUNNER_TEMP/LightboxTrial-unsigned.ipa" \
-              "$RUNNER_TEMP/LightboxTrial-unsigned.ipa.sha256" \
-              --clobber
-            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+            echo "Release ${TAG} already exists; skipping duplicate upload to keep SHA-256 immutable."
           else
             gh release create "$TAG" \
               "$RUNNER_TEMP/LightboxTrial-unsigned.ipa" \

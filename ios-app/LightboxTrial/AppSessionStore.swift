@@ -22,10 +22,20 @@ final class AppSessionStore: ObservableObject {
     static let defaultUserSentinel = -1
 
     @Published var host: String {
-        didSet { UserDefaults.standard.set(host, forKey: "last_adb_host") }
+        didSet {
+            UserDefaults.standard.set(host, forKey: "last_adb_host")
+            if oldValue != host {
+                invalidateMismatchedADBConnection()
+            }
+        }
     }
     @Published var port: String {
-        didSet { UserDefaults.standard.set(port, forKey: "last_adb_port") }
+        didSet {
+            UserDefaults.standard.set(port, forKey: "last_adb_port")
+            if oldValue != port {
+                invalidateMismatchedADBConnection()
+            }
+        }
     }
 
     @Published var connectionState: ConnectionState = .disconnected
@@ -44,7 +54,16 @@ final class AppSessionStore: ObservableObject {
     @Published var downloadStatus: String?
 
     // Target user-space & post-install config for Lynk & Co 900
-    @Published var selectedUserId: Int = 12
+    @Published var selectedUserId: Int = 12 {
+        didSet {
+            if oldValue != selectedUserId {
+                carThirdPartyApps = []
+                carMaintenanceStatus = nil
+                let displayId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
+                carMaintenanceNote = "已切换至 user \(displayId)，请点击刷新读取该空间应用与权限。"
+            }
+        }
+    }
     @Published var enableLightboxPostSetup: Bool = true
 
     // Local custom APK & active install progress
@@ -493,28 +512,55 @@ final class AppSessionStore: ObservableObject {
         )
     }
 
+    private var isADBOperationBusy: Bool {
+        isInstalling || isRefreshingCarApps
+    }
+
+    private func invalidateMismatchedADBConnection() {
+        guard let active = activeConnection else { return }
+        guard active.endpoint != endpoint else { return }
+        active.disconnect()
+        activeConnection = nil
+        if case .connected = connectionState {
+            connectionState = .disconnected
+        }
+        carThirdPartyApps = []
+        carMaintenanceStatus = nil
+        carMaintenanceNote = "目标车机地址已变更，请重新连接或点击刷新。"
+    }
+
     func uninstallOfficialPackage(_ kind: OfficialCarPackageKind) {
-        guard !isInstalling else { return }
-        guard activeConnection != nil || endpoint != nil else { return }
+        guard !isADBOperationBusy else {
+            installStatus = "当前有正在执行的车机 ADB 任务，请等待完成后再卸载。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         isInstalling = true
         installProgress = 0
         installOutput = nil
-        installStatus = "正在彻底卸载 \(kind.expectedPackageName) 及多空间残留…"
-        appendLog("开始彻底卸载 \(kind.expectedPackageName)（含全部用户空间与全局残留）…")
+        installStatus = "正在彻底卸载 \(kind.expectedPackageName) 及多空间残留（\(targetEndpoint.host):\(targetEndpoint.port)）…"
+        appendLog("开始向 \(targetEndpoint.host):\(targetEndpoint.port) 彻底卸载 \(kind.expectedPackageName)（含全部用户空间与全局残留）…")
 
         Task {
             defer { isInstalling = false }
             do {
-                let connection = try await ensureActiveConnection()
-                let knownUsers = connectedDeviceInfo?.users ?? []
-                let output = try await connection.uninstallPackageCompletely(
+                let connection = try await ensureActiveConnection(for: targetEndpoint)
+                let knownUsers = (connectedDeviceInfo?.endpoint == targetEndpoint) ? (connectedDeviceInfo?.users ?? []) : []
+                let report = try await connection.uninstallPackageCompletely(
                     packageName: kind.expectedPackageName,
                     knownUsers: knownUsers
                 )
-                self.installOutput = output
-                self.installStatus = "卸载与残留清理已执行，请查看下方回执。"
-                self.appendLog("卸载回执：\n\(output)")
-                if let refreshed = try? await connection.fetchDeviceInfo() {
+                self.installOutput = report.output
+                if report.verifiedClean {
+                    self.installStatus = report.hadTransportError
+                        ? "卸载复查确认无包记录（部分空间曾通信中断，请核对回执）。"
+                        : "已彻底卸载并复查清干净，可重新推送官方原版。"
+                } else {
+                    self.installStatus = "卸载复查未确认（可能断线或仍有残留），请重连后核验回执。"
+                }
+                self.appendLog("卸载回执：\n\(report.output)", isError: !report.verifiedClean)
+                if let refreshed = try? await connection.fetchDeviceInfo(),
+                   self.activeConnection === connection {
                     self.connectionState = .connected(refreshed)
                 }
             } catch {
@@ -525,12 +571,12 @@ final class AppSessionStore: ObservableObject {
         }
     }
 
-    private func ensureActiveConnection() async throws -> ADBConnection {
-        if let existing = activeConnection, existing.isAlive {
-            return existing
-        }
-        guard let endpoint else {
+    private func ensureActiveConnection(for expectedEndpoint: LocalEndpoint? = nil) async throws -> ADBConnection {
+        guard let target = expectedEndpoint ?? endpoint else {
             throw ADBClientError.invalidEndpoint
+        }
+        if let existing = activeConnection, existing.isAlive, existing.endpoint == target {
+            return existing
         }
         let activeIdentity: ADBKeyStore.Identity
         if let existing = self.identity {
@@ -544,16 +590,26 @@ final class AppSessionStore: ObservableObject {
             self.keyPersisted = created.persistedInKeychain
             activeIdentity = created
         }
-        activeConnection?.disconnect()
-        activeConnection = nil
-        appendLog("检测到原有 ADB 连接已断开，正在自动重连 \(endpoint.host):\(endpoint.port)…")
-        let fresh = try await ADBConnection.connect(to: endpoint, identity: activeIdentity) { [weak self] status in
+        if let stale = activeConnection {
+            let reason = stale.endpoint == target ? "检测到原有 ADB 连接已断开" : "目标地址已切换（\(stale.endpoint.host) → \(target.host)）"
+            stale.disconnect()
+            activeConnection = nil
+            carThirdPartyApps = []
+            carMaintenanceStatus = nil
+            appendLog("\(reason)，正在连接 \(target.host):\(target.port)…")
+        } else {
+            appendLog("正在建立 ADB 连接 \(target.host):\(target.port)…")
+        }
+        let fresh = try await ADBConnection.connect(to: target, identity: activeIdentity) { [weak self] status in
             Task { @MainActor in
                 self?.installStatus = status
                 self?.appendLog(status)
             }
         }
         self.activeConnection = fresh
+        if let info = try? await fresh.fetchDeviceInfo(), self.activeConnection === fresh {
+            self.connectionState = .connected(info)
+        }
         return fresh
     }
 
@@ -581,15 +637,18 @@ final class AppSessionStore: ObservableObject {
         targetUserId: Int?,
         configureLightboxMax: Bool
     ) {
-        guard !isInstalling else { return }
-        guard activeConnection != nil || endpoint != nil else { return }
+        guard !isADBOperationBusy else {
+            installStatus = "当前有正在执行的车机 ADB 任务，请等待完成后再安装。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         isInstalling = true
         installProgress = 0
         installOutput = nil
         UIApplication.shared.isIdleTimerDisabled = true
         let targetDesc = targetUserId.map { "user \($0)" } ?? "默认空间"
-        installStatus = "准备向 \(targetDesc) 推送 \(displayName)…"
-        appendLog("开始向 \(targetDesc) 安装：\(displayName)")
+        installStatus = "准备向 \(targetEndpoint.host)（\(targetDesc)）推送 \(displayName)…"
+        appendLog("开始向 \(targetEndpoint.host):\(targetEndpoint.port)（\(targetDesc)）安装：\(displayName)")
 
         Task {
             defer {
@@ -603,7 +662,7 @@ final class AppSessionStore: ObservableObject {
                 var output = ""
                 while true {
                     attempt += 1
-                    let connection = try await ensureActiveConnection()
+                    let connection = try await ensureActiveConnection(for: targetEndpoint)
                     do {
                         output = try await connection.pushAndInstallAPK(
                             from: fileURL,
@@ -887,19 +946,24 @@ final class AppSessionStore: ObservableObject {
     // MARK: - Car ADB App Manager & Permission Maintenance
 
     func refreshCarAppsAndHealth() {
-        guard !isRefreshingCarApps else { return }
-        guard activeConnection != nil || endpoint != nil else { return }
+        guard !isADBOperationBusy else {
+            carMaintenanceNote = "当前有车机安装或卸载任务进行中，请等待完成后再刷新。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
         isRefreshingCarApps = true
-        carMaintenanceNote = "正在读取 user \(userId) 应用与权限状态…"
-        appendLog("开始扫描车机 user \(userId) 第三方应用与权限状态…")
+        carMaintenanceNote = "正在读取 \(targetEndpoint.host)（user \(userId)）应用与权限状态…"
+        appendLog("开始扫描车机 \(targetEndpoint.host) user \(userId) 第三方应用与权限状态…")
 
         Task {
             defer { isRefreshingCarApps = false }
             do {
-                let conn = try await ensureActiveConnection()
+                let conn = try await ensureActiveConnection(for: targetEndpoint)
                 let apps = try await conn.listThirdPartyApps(userId: userId)
                 let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                let currentUserId = self.selectedUserId == Self.defaultUserSentinel ? 12 : self.selectedUserId
+                guard currentUserId == userId, (self.endpoint ?? conn.endpoint) == targetEndpoint else { return }
                 self.carThirdPartyApps = apps
                 self.carMaintenanceStatus = health
                 self.carMaintenanceNote = "共检测到 \(apps.count) 个第三方应用记录（user \(userId)）。"
@@ -912,7 +976,11 @@ final class AppSessionStore: ObservableObject {
     }
 
     func repairCarLightboxPermissions() {
-        guard !isRefreshingCarApps else { return }
+        guard !isADBOperationBusy else {
+            carMaintenanceNote = "当前有其他 ADB 任务进行中，请稍候再试。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
         isRefreshingCarApps = true
         carMaintenanceNote = "正在修复 user \(userId) 悬浮窗权限并拉起服务…"
@@ -920,9 +988,11 @@ final class AppSessionStore: ObservableObject {
         Task {
             defer { isRefreshingCarApps = false }
             do {
-                let conn = try await ensureActiveConnection()
+                let conn = try await ensureActiveConnection(for: targetEndpoint)
                 let summary = await conn.repairLightboxPermissionsAndServices(userId: userId)
                 let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                let currentUserId = self.selectedUserId == Self.defaultUserSentinel ? 12 : self.selectedUserId
+                guard currentUserId == userId, (self.endpoint ?? conn.endpoint) == targetEndpoint else { return }
                 self.carMaintenanceStatus = health
                 self.carMaintenanceNote = summary
                 self.appendLog("权限修复完成：\n\(summary)")
@@ -934,7 +1004,11 @@ final class AppSessionStore: ObservableObject {
     }
 
     func enableCarHudAccessibility() {
-        guard !isRefreshingCarApps else { return }
+        guard !isADBOperationBusy else {
+            carMaintenanceNote = "当前有其他 ADB 任务进行中，请稍候再试。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
         isRefreshingCarApps = true
         carMaintenanceNote = "正在安全增量开启 user \(userId) HUD 通知无障碍…"
@@ -942,9 +1016,11 @@ final class AppSessionStore: ObservableObject {
         Task {
             defer { isRefreshingCarApps = false }
             do {
-                let conn = try await ensureActiveConnection()
+                let conn = try await ensureActiveConnection(for: targetEndpoint)
                 let summary = try await conn.enableHudAccessibilityAdditively(userId: userId)
                 let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                let currentUserId = self.selectedUserId == Self.defaultUserSentinel ? 12 : self.selectedUserId
+                guard currentUserId == userId, (self.endpoint ?? conn.endpoint) == targetEndpoint else { return }
                 self.carMaintenanceStatus = health
                 self.carMaintenanceNote = summary
                 self.appendLog(summary)
@@ -956,7 +1032,11 @@ final class AppSessionStore: ObservableObject {
     }
 
     func uninstallThirdPartyApp(_ app: CarInstalledApp) {
-        guard !isRefreshingCarApps else { return }
+        guard !isADBOperationBusy else {
+            carMaintenanceNote = "当前有其他 ADB 任务进行中，请稍候再试。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
         isRefreshingCarApps = true
         carMaintenanceNote = "正在从 user \(userId) 卸载 \(app.packageName)…"
@@ -964,12 +1044,14 @@ final class AppSessionStore: ObservableObject {
         Task {
             defer { isRefreshingCarApps = false }
             do {
-                let conn = try await ensureActiveConnection()
+                let conn = try await ensureActiveConnection(for: targetEndpoint)
                 let out = try await conn.uninstallThirdPartyPackage(app.packageName, userId: userId)
                 self.carMaintenanceNote = "卸载结果（\(app.packageName)）：\(out.isEmpty ? "已执行" : out)"
                 self.appendLog("卸载 \(app.packageName)（user \(userId)）：\(out)")
                 let apps = try await conn.listThirdPartyApps(userId: userId)
                 let health = try await conn.inspectMaintenanceStatus(userId: userId)
+                let currentUserId = self.selectedUserId == Self.defaultUserSentinel ? 12 : self.selectedUserId
+                guard currentUserId == userId, (self.endpoint ?? conn.endpoint) == targetEndpoint else { return }
                 self.carThirdPartyApps = apps
                 self.carMaintenanceStatus = health
             } catch {

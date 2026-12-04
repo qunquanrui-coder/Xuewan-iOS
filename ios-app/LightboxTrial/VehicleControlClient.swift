@@ -37,14 +37,18 @@ final class VehicleControlClient: ObservableObject {
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var urlSession: URLSession?
+    private var connectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var sessionId: String = ""
     private var commandSeq: Int = 0
     private var pendingCommandId: String?
     private var activeBindingId: String?
+    private var activeAttemptId: UUID?
 
     func connect(bindingId: String, onLog: ((String, Bool) -> Void)? = nil) {
         disconnect(sendBye: false)
+        let attemptId = UUID()
+        activeAttemptId = attemptId
         activeBindingId = bindingId
         phase = .connecting
         statusDetail = "正在申请一次性安全控制会话…"
@@ -52,17 +56,19 @@ final class VehicleControlClient: ObservableObject {
         lastFeedbackIsError = false
         onLog?("正在向云端申请车控与灯语会话（purpose=control）…", false)
 
-        Task {
+        connectTask = Task { [weak self] in
+            guard let self else { return }
             do {
                 let (ticket, _) = try await MobileAPIClient.shared.requestRTCSession(
                     bindingId: bindingId,
                     purpose: "control",
                     quality: 0
                 )
-                guard self.activeBindingId == bindingId else { return }
+                guard !Task.isCancelled, self.activeAttemptId == attemptId, self.activeBindingId == bindingId else { return }
                 self.sessionId = UUID().uuidString.lowercased()
-                self.openWebSocket(url: ticket.wsURL, token: ticket.wsToken, onLog: onLog)
+                self.openWebSocket(url: ticket.wsURL, token: ticket.wsToken, attemptId: attemptId, onLog: onLog)
             } catch {
+                guard !Task.isCancelled, self.activeAttemptId == attemptId else { return }
                 self.phase = .error(error.localizedDescription)
                 self.statusDetail = error.localizedDescription
                 onLog?("车控会话申请失败：\(error.localizedDescription)", true)
@@ -71,6 +77,9 @@ final class VehicleControlClient: ObservableObject {
     }
 
     func disconnect(sendBye: Bool = true) {
+        activeAttemptId = nil
+        connectTask?.cancel()
+        connectTask = nil
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: "CONTROL_EXIT") {
             ws.send(.string(bye)) { _ in }
@@ -182,7 +191,8 @@ final class VehicleControlClient: ObservableObject {
         }
     }
 
-    private func openWebSocket(url: URL, token: String, onLog: ((String, Bool) -> Void)?) {
+    private func openWebSocket(url: URL, token: String, attemptId: UUID, onLog: ((String, Bool) -> Void)?) {
+        guard activeAttemptId == attemptId else { return }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         let session = URLSession(configuration: config)
@@ -197,14 +207,15 @@ final class VehicleControlClient: ObservableObject {
         task.resume()
 
         receiveTask = Task { [weak self] in
-            await self?.receiveLoop(task: task, onLog: onLog)
+            await self?.receiveLoop(task: task, attemptId: attemptId, onLog: onLog)
         }
     }
 
-    private func receiveLoop(task: URLSessionWebSocketTask, onLog: ((String, Bool) -> Void)?) async {
-        while !Task.isCancelled {
+    private func receiveLoop(task: URLSessionWebSocketTask, attemptId: UUID, onLog: ((String, Bool) -> Void)?) async {
+        while !Task.isCancelled && activeAttemptId == attemptId {
             do {
                 let message = try await task.receive()
+                guard !Task.isCancelled, activeAttemptId == attemptId else { break }
                 switch message {
                 case .string(let text):
                     handleIncomingText(text, onLog: onLog)
@@ -216,7 +227,7 @@ final class VehicleControlClient: ObservableObject {
                     break
                 }
             } catch {
-                if !Task.isCancelled, activeBindingId != nil {
+                if !Task.isCancelled, activeAttemptId == attemptId, activeBindingId != nil {
                     phase = .error("信令连接中断：\(error.localizedDescription)")
                     statusDetail = "控制通道已断开：\(error.localizedDescription)"
                     pendingCommandId = nil
