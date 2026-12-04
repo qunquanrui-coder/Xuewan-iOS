@@ -1782,7 +1782,6 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "file": "文件",
             "lan": "局域网",
             "ip": "地址",
-            "port": "端口",
             "url": "链接",
             "origin": "来源",
             "configured": "已配置",
