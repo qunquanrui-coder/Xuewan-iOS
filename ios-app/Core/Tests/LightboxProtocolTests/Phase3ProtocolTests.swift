@@ -329,6 +329,6 @@ final class Phase3ProtocolTests: XCTestCase {
 
         // 10. Negative telemetry formatting
         XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-12.400000000000002", maxDecimals: 1, unit: "°C"), "-12.4°C")
-        XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-0.000000000000001", maxDecimals: 2, unit: " A"), "0 A")
+        XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-0.000000000000001", maxDecimals: 2, unit: "A"), "0 A")
     }
 }
