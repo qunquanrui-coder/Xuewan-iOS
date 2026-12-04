@@ -1,27 +1,30 @@
-# 车机连接（LIGHTBOX iOS 客户端）
+# 车机连接（Xuewan-iOS 源码工程）
 
-面向领克 900（Flyme Auto 2.5）车主的原生 SwiftUI iOS 客户端，参照官方 LIGHTBOX Android 手机端（`3.6.7 / build 43`）实现全部授权能力。最低支持 **iOS 16.0**，采用 iOS 27.2 SDK 构建并原生适配 iPhone Duo 内外屏折叠切换。当前版本为 **1.0.0（Build 24 正式版）**。
+面向领克 900（Flyme Auto 2.5）车主的 **100% 原生 Swift + SwiftUI 独立重写 iOS 客户端**。最低支持 **iOS 16.0**，使用 Xcode 27.2 / iOS 27.2 SDK 构建，原生适配标准 iPhone 与 iPhone Duo 折叠屏分栏布局。当前版本为 **`v1.0.0` 正式版（Build 24）**。
 
-| 能力模块 | 当前实现 |
-| --- | --- |
-| 官方 OTA 下载与离线安装 | 对接 `api.xuewan.uk` 公开 OTA 接口，支持 **LIGHTBOX MAX（中控）**、**后排吸顶屏**、**壁纸组件** 的流式下载、SHA-256 校验、离线缓存，以及 `user 12 / 13 / 100` 多屏 ADB 认证推送、悬浮窗配权与服务拉起 |
-| 热点随机网关发现 & ADB 运维 | 支持 Android 11–15 随机热点网关自动探测、Bonjour 发现、Keychain RSA-2048 密钥、第三方应用管理（含清除数据 / 卸载残留清理）、HUD 无障碍安全增量开启 |
-| 车机应用市场 | 对接学玩车机应用市场目录，支持分类搜索、图标展示、带进度下载（可取消）及一键推送安装到车机 |
-| 行车记录仪热点下载 | 禁用蜂窝回退直连车机热点，支持扫码/手动连接、分类与视角筛选、在线预览（含异常提示）、3.6.7 字节完整性校验与保存到系统相册 |
-| 车辆绑定与实时车况看板 | 支持相机/相册选图识码及 `lightbox://` 深链唤起、云端多车恢复切换、11 类车辆遥测全量中文看板、四轮胎压图示、离线缓存与定时自动刷新 |
-| 远程灯语、内置灯效与远程查看 | 完整接入 `/rtc-v2` 安全信令（含 20 秒心跳保活与切后台自动释放）、灯语库播放/暂停/恢复/全停、车机内置灯效、凝视场景开关、WebRTC 实时多镜头查看（含车内 2 防镜像）与远程语音喊话（`mobile_mic`） |
-| 灯语创作工作室 | 原生支持前灯 `364×28` / 后灯 `246×8`（左右相同 / 左右镜像 / 整条贯通 + 车标分区预览）、一键模板、相册图片与视频裁剪、静态 PNG / 动态 30fps H.264 MP4 打包、本地 ZIP 分享及车机热点推送 |
-| 公告、行人预警与意见反馈 | 支持全部动态/官方公告切换、行人停留预警策略配置/暂停/事件确认，以及最多 3 张压缩 JPEG 配图的官方意见反馈 |
+## 模块总览
 
-## 在 Mac 上构建与测试
+| 模块 | 核心文件 | 能力说明 |
+| --- | --- | --- |
+| 协议与数据分析核心 | `Core/Sources/LightboxProtocol/` | 纯 Foundation 协议栈：ADB 帧与 Sync 传输、RSA 公钥编码、二维码与深链路由、OTA/记录仪/应用市场模型、领克 900 `schemaVersion = 7` 车况解析与两层白名单、油电占比分析、自定义阈值告警、90 天本地历史归档与灯语收藏存储（配备 **40 项单元测试**） |
+| 首页与旗舰车况看板 | `DashboardView.swift`<br>`VehicleInfoView.swift`<br>`VehicleControlClient.swift` | 双色油电续航卡片、领克 900 矢量四轮胎压俯视图（阈值变色）、Swift Charts 长期趋势图（12V 健康 / 电芯压差 / 累计里程）、自定义车况提醒阈值、车主/工程两层视图、离线缓存与下拉刷新 |
+| 远程查看与语音喊话 | `RemoteViewClient.swift`<br>`RemoteViewScreen.swift` | WebRTC 多镜头实时查看（车内 2 防镜像）、清晰度持久化、4x 双指缩放/拖动/双击复位、横竖屏全屏沉浸模式、帧级高清抓拍存相册（硬件 `CVPixelBuffer` + 软解 `I420` 零黑屏）、远程喊话与音频路由安全释放 |
+| 远程灯语与创作工作室 | `LightShowView.swift`<br>`LightStudioEngine.swift`<br>`LightStudioView.swift` | 灯语库与车机内置灯效、凝视开关、壁纸状态、寻车播报；前 `364×28` / 后 `246×8`（左右相同/镜像/贯通 + 车标指示）像素画布、9 套场景模板、30 个本地收藏夹、GIF 动图逐帧导入、视频起止裁剪、30fps H.264 MP4 打包与热点直传 |
+| 车机安装、市场与运维 | `ADBClient.swift`<br>`DeviceDiscovery.swift`<br>`OfficialOTAClient.swift`<br>`CarMarketView.swift`<br>`CarAppsView.swift` | 官方车机包流式下载与 SHA-256 校验、应用市场在线下载与一键安装、Android 11–15 随机热点网关探测、Keychain RSA-2048 ADB 认证、`user 12 / 13 / 100` 多屏安装、悬浮窗/HUD 权限体检与多空间残留清理 |
+| 记录仪、社区与系统集成 | `DashcamClient.swift`<br>`DashcamView.swift`<br>`CommunityServicesView.swift`<br>`VehicleAppIntents.swift`<br>`QRScannerView.swift` | 行车记录仪禁用蜂窝热点直连、字节校验存相册；官方公告/社区动态/行人停留预警/带图反馈；iOS 16+ 原生 Siri & 快捷指令（`AppIntents`）；`lightbox://` 深链与相机/相册/手电筒三合一扫码 |
+
+## 本地构建与测试（macOS）
 
 ```sh
+# 运行 40 项核心单元测试
 swift test --package-path ios-app/Core
+
+# 构建 iOS 模拟器版本
 xcodebuild -project ios-app/LightboxTrial.xcodeproj -scheme LightboxTrial \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
 ## 全能签 / SideStore 订阅源
 
-- **实时源**：`https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/repo/apps.json`
-- **国内镜像源（jsDelivr CDN）**：`https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/repo/apps.json`
+- **国内镜像源（jsDelivr CDN，推荐）**：`https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/repo/apps.json`
+- **GitHub 实时源**：`https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/repo/apps.json`
