@@ -88,6 +88,15 @@ struct DashboardView: View {
                             }
 
                             QuickActionCard(
+                                title: "车机应用市场",
+                                subtitle: "音乐、影视与车机工具",
+                                systemImage: "bag.fill",
+                                accent: .cyan
+                            ) {
+                                onNavigate(.carMarket)
+                            }
+
+                            QuickActionCard(
                                 title: "车机应用管理",
                                 subtitle: "多屏应用体检与权限",
                                 systemImage: "square.grid.2x2.fill",

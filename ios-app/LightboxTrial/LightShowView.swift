@@ -105,6 +105,29 @@ struct LightShowView: View {
                                 .disabled(control.pendingCommandLabel != nil)
                             }
 
+                            if control.capabilities.supports(capability: "lights", action: "pause") {
+                                Button {
+                                    control.pauseLights()
+                                } label: {
+                                    Label("暂停", systemImage: "pause.circle")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(control.pendingCommandLabel != nil)
+                            }
+
+                            if control.capabilities.supports(capability: "lights", action: "resume") {
+                                Button {
+                                    control.resumeLights()
+                                } label: {
+                                    Label("恢复", systemImage: "play.circle")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.teal)
+                                .disabled(control.pendingCommandLabel != nil)
+                            }
+
                             if control.capabilities.supports(capability: "lights", action: "stop_all") {
                                 Button(role: .destructive) {
                                     control.stopAllLights()
@@ -113,6 +136,74 @@ struct LightShowView: View {
                                         .font(.caption)
                                 }
                                 .buttonStyle(.bordered)
+                                .disabled(control.pendingCommandLabel != nil)
+                            }
+                        }
+
+                        if control.capabilities.supports(capability: "lights.scene", action: "clear")
+                            || control.capabilities.supports(capability: "lights.scene", action: "set_gaze")
+                            || control.capabilities.supports(capability: "wallpaper", action: "status")
+                            || control.capabilities.supports(capability: "dashcam", action: "status")
+                            || control.capabilities.supports(capability: "dashcam", action: "start")
+                        {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    if control.capabilities.supports(capability: "lights.scene", action: "set_gaze") {
+                                        Button {
+                                            control.setGazeScene(enabled: true)
+                                        } label: {
+                                            Label("开启凝视", systemImage: "eye.fill")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                    if control.capabilities.supports(capability: "lights.scene", action: "clear") {
+                                        Button {
+                                            control.clearLightScene()
+                                        } label: {
+                                            Label("清除场景", systemImage: "xmark.circle")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                    if control.capabilities.supports(capability: "wallpaper", action: "status") {
+                                        Button {
+                                            control.refreshWallpaperStatus()
+                                        } label: {
+                                            Label("壁纸状态", systemImage: "photo.on.rectangle")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                    if control.capabilities.supports(capability: "dashcam", action: "status") {
+                                        Button {
+                                            control.refreshDashcamRemoteStatus()
+                                        } label: {
+                                            Label("记录仪状态", systemImage: "video.badge.checkmark")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                    if control.capabilities.supports(capability: "dashcam", action: "start") {
+                                        Button {
+                                            control.startDashcamRemote()
+                                        } label: {
+                                            Label("开启记录仪", systemImage: "video.fill")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .tint(.teal)
+                                    }
+                                    if control.capabilities.supports(capability: "dashcam", action: "stop") {
+                                        Button(role: .destructive) {
+                                            control.stopDashcamRemote()
+                                        } label: {
+                                            Label("停止记录仪", systemImage: "video.slash")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                }
                                 .disabled(control.pendingCommandLabel != nil)
                             }
                         }

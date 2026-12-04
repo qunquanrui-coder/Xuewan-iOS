@@ -7,11 +7,24 @@ public struct CommunityAnnouncement: Identifiable, Equatable, Hashable, Codable,
     public let id: Int64
     public let text: String
     public let createdAt: Int64
+    public let isOfficial: Bool
+    public let authorName: String?
+    public let category: String?
 
-    public init(id: Int64, text: String, createdAt: Int64) {
+    public init(
+        id: Int64,
+        text: String,
+        createdAt: Int64,
+        isOfficial: Bool = true,
+        authorName: String? = nil,
+        category: String? = nil
+    ) {
         self.id = id
         self.text = text
         self.createdAt = createdAt
+        self.isOfficial = isOfficial
+        self.authorName = authorName
+        self.category = category
     }
 
     public var createdDate: Date? {
@@ -21,19 +34,41 @@ public struct CommunityAnnouncement: Identifiable, Equatable, Hashable, Codable,
     }
 
     public static func parseList(from dataObject: [String: Any]) -> [CommunityAnnouncement] {
+        parseMessages(from: dataObject, officialOnly: true)
+    }
+
+    public static func parseAllMessages(from dataObject: [String: Any]) -> [CommunityAnnouncement] {
+        parseMessages(from: dataObject, officialOnly: false)
+    }
+
+    private static func parseMessages(from dataObject: [String: Any], officialOnly: Bool) -> [CommunityAnnouncement] {
         guard let messages = dataObject["messages"] as? [[String: Any]] else {
             return []
         }
         var seen: Set<Int64> = []
         var items: [CommunityAnnouncement] = []
         for entry in messages {
-            guard (entry["official"] as? Bool) == true else { continue }
+            let official = (entry["official"] as? Bool) ?? false
+            if officialOnly && !official { continue }
             guard let id = (entry["id"] as? NSNumber)?.int64Value, id > 0 else { continue }
             guard seen.insert(id).inserted else { continue }
             let text = (entry["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !text.isEmpty else { continue }
             let createdAt = (entry["created_at"] as? NSNumber)?.int64Value ?? 0
-            items.append(CommunityAnnouncement(id: id, text: text, createdAt: createdAt))
+            let rawAuthor = (entry["author"] as? String)
+                ?? (entry["nickname"] as? String)
+                ?? (entry["sender"] as? String)
+            let author = rawAuthor?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawCat = (entry["kind"] as? String) ?? (entry["type"] as? String)
+            let cat = rawCat?.trimmingCharacters(in: .whitespacesAndNewlines)
+            items.append(CommunityAnnouncement(
+                id: id,
+                text: text,
+                createdAt: createdAt,
+                isOfficial: official,
+                authorName: (author?.isEmpty == false) ? author : nil,
+                category: (cat?.isEmpty == false) ? cat : nil
+            ))
         }
         return items.sorted { lhs, rhs in
             if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }

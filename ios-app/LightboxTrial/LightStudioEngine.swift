@@ -2,11 +2,14 @@ import AVFoundation
 import CoreGraphics
 import CryptoKit
 import Foundation
+import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum LightStudioSideMode: String, CaseIterable, Identifiable {
     case text = "text"
     case image = "image"
+    case video = "video"
     case off = "off"
 
     var id: String { rawValue }
@@ -15,7 +18,26 @@ enum LightStudioSideMode: String, CaseIterable, Identifiable {
         switch self {
         case .text: return "文字"
         case .image: return "图片"
+        case .video: return "视频"
         case .off: return "关闭"
+        }
+    }
+}
+
+struct LightStudioPickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LightStudioPickedVideos", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let dest = dir.appendingPathComponent("clip-\(UUID().uuidString).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return Self(url: dest)
         }
     }
 }
@@ -43,6 +65,11 @@ struct LightStudioSideConfig {
     var image: UIImage? = nil
     var imageRevision: Int = 0
     var imageScale: CGFloat = 1.0
+    var videoURL: URL? = nil
+    var videoDuration: Double = 0
+    var videoStartTime: Double = 0
+    var videoRevision: Int = 0
+    var videoPreviewFrame: UIImage? = nil
 
     var accentUIColor: UIColor {
         LightStudioColorPreset.all.first(where: { $0.id == colorPresetId })?.uiColor ?? .cyan
@@ -50,7 +77,8 @@ struct LightStudioSideConfig {
 
     var draftSignature: String {
         let scaleMilli = Int((imageScale * 1000).rounded())
-        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(imageRevision)|\(scaleMilli)"
+        let startDeci = Int((videoStartTime * 10).rounded())
+        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(imageRevision)|\(scaleMilli)|V:\(videoRevision):\(startDeci)"
     }
 }
 
@@ -99,11 +127,38 @@ enum LightStudioExportError: LocalizedError {
 }
 
 enum LightStudioRenderer {
+    static func inspectVideo(url: URL) async -> (duration: Double, previewFrame: UIImage?) {
+        let asset = AVURLAsset(url: url)
+        let durationSec: Double
+        if let cmDur = try? await asset.load(.duration), cmDur.isNumeric {
+            durationSec = max(0, CMTimeGetSeconds(cmDur))
+        } else {
+            durationSec = 0
+        }
+        let preview = extractVideoFrame(url: url, at: 0)
+        return (durationSec, preview)
+    }
+
+    static func extractVideoFrame(url: URL, at seconds: Double) -> UIImage? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1040, height: 512)
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else {
+            return nil
+        }
+        return UIImage(cgImage: cg)
+    }
+
     static func renderFrame(
         config: LightStudioSideConfig,
         width: Int,
         height: Int,
-        progress: Double
+        progress: Double,
+        videoFrameOverride: UIImage? = nil
     ) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
@@ -120,19 +175,24 @@ enum LightStudioRenderer {
             case .off:
                 return
 
-            case .image:
-                guard let img = config.image else { return }
+            case .image, .video:
+                let sourceImage: UIImage? = (config.mode == .video)
+                    ? (videoFrameOverride ?? config.videoPreviewFrame)
+                    : config.image
+                guard let img = sourceImage else { return }
                 let imgSize = img.size
                 guard imgSize.width > 0, imgSize.height > 0 else { return }
                 let fitScale = max(size.width / imgSize.width, size.height / imgSize.height) * max(0.5, min(2.5, config.imageScale))
                 let drawW = imgSize.width * fitScale
                 let drawH = imgSize.height * fitScale
                 var offsetX = (size.width - drawW) / 2.0
-                if config.motion == .scrollLeft {
+                if config.mode == .image && config.motion == .scrollLeft {
                     offsetX -= CGFloat(progress) * size.width * 0.4
                 }
                 let offsetY = (size.height - drawH) / 2.0
-                let alpha: CGFloat = config.motion == .pulse ? CGFloat(0.45 + 0.55 * (0.5 + 0.5 * sin(progress * .pi * 2.0))) : 1.0
+                let alpha: CGFloat = (config.mode == .image && config.motion == .pulse)
+                    ? CGFloat(0.45 + 0.55 * (0.5 + 0.5 * sin(progress * .pi * 2.0)))
+                    : 1.0
                 cg.saveGState()
                 cg.setAlpha(alpha)
                 img.draw(in: CGRect(x: offsetX, y: offsetY, width: drawW, height: drawH))
@@ -187,6 +247,18 @@ enum LightStudioRenderer {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LightStudioReceiveEndpoint.isValidWorkName(trimmed) else {
             throw LightStudioExportError.invalidName
+        }
+        if front.mode == .image && front.image == nil {
+            throw LightStudioExportError.videoWriterFailed("前灯已选择图片模式，请先从相册选择图片。")
+        }
+        if rear.mode == .image && rear.image == nil {
+            throw LightStudioExportError.videoWriterFailed("后灯已选择图片模式，请先从相册选择图片。")
+        }
+        if front.mode == .video && front.videoURL == nil {
+            throw LightStudioExportError.videoWriterFailed("前灯已选择视频模式，请先从相册选择视频。")
+        }
+        if rear.mode == .video && rear.videoURL == nil {
+            throw LightStudioExportError.videoWriterFailed("后灯已选择视频模式，请先从相册选择视频。")
         }
         let singleSide = (front.mode == .off) || (rear.mode == .off)
 
@@ -313,13 +385,42 @@ enum LightStudioRenderer {
         }
         writer.startSession(atSourceTime: .zero)
 
+        let videoGenerator: AVAssetImageGenerator?
+        if config.mode == .video, let vURL = config.videoURL {
+            let asset = AVURLAsset(url: vURL)
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: videoWidth, height: max(256, activeBandHeight * 4))
+            gen.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 60)
+            gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+            videoGenerator = gen
+        } else {
+            videoGenerator = nil
+        }
+
         for frameIdx in 0..<totalFrames {
             try Task.checkCancellation()
             while !input.isReadyForMoreMediaData {
                 try await Task.sleep(nanoseconds: 5_000_000)
             }
             let progress = Double(frameIdx) / Double(max(1, totalFrames - 1))
-            let img = renderFrame(config: config, width: pixelWidth, height: pixelHeight, progress: progress)
+            var sampledVideoFrame: UIImage?
+            if let videoGenerator {
+                let elapsed = Double(frameIdx) / Double(fps)
+                let srcDur = max(0.1, config.videoDuration)
+                let sampleTimeSec = (config.videoStartTime + elapsed).truncatingRemainder(dividingBy: srcDur)
+                let cmTime = CMTime(seconds: max(0, sampleTimeSec), preferredTimescale: 600)
+                if let cg = try? videoGenerator.copyCGImage(at: cmTime, actualTime: nil) {
+                    sampledVideoFrame = UIImage(cgImage: cg)
+                }
+            }
+            let img = renderFrame(
+                config: config,
+                width: pixelWidth,
+                height: pixelHeight,
+                progress: progress,
+                videoFrameOverride: sampledVideoFrame
+            )
             guard let pixelBuffer = makeLetterboxedPixelBuffer(
                 from: img,
                 videoWidth: videoWidth,

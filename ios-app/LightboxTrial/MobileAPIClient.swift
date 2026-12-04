@@ -231,7 +231,7 @@ actor MobileAPIClient {
         guard let dict = raw as? [String: Any] else {
             return []
         }
-        return CommunityAnnouncement.parseList(from: dict)
+        return CommunityAnnouncement.parseAllMessages(from: dict)
     }
 
     func fetchPedestrianAlert(bindingId: String) async throws -> PedestrianAlertState {

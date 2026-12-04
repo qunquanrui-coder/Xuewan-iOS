@@ -14,6 +14,10 @@ struct LightStudioView: View {
 
     @State private var frontPhotoItem: PhotosPickerItem?
     @State private var rearPhotoItem: PhotosPickerItem?
+    @State private var frontVideoItem: PhotosPickerItem?
+    @State private var rearVideoItem: PhotosPickerItem?
+    @State private var isLoadingVideo = false
+    @State private var videoPreviewTask: Task<Void, Never>?
 
     @State private var isPlayingPreview = false
     @State private var previewProgress: Double = 0.0
@@ -60,6 +64,18 @@ struct LightStudioView: View {
         }
         .onChange(of: rearPhotoItem) { newItem in
             loadPhoto(newItem, isRear: true)
+        }
+        .onChange(of: frontVideoItem) { newItem in
+            loadVideo(newItem, isRear: false)
+        }
+        .onChange(of: rearVideoItem) { newItem in
+            loadVideo(newItem, isRear: true)
+        }
+        .onChange(of: frontConfig.videoStartTime) { newStart in
+            refreshVideoPreviewFrame(isRear: false, seconds: newStart)
+        }
+        .onChange(of: rearConfig.videoStartTime) { newStart in
+            refreshVideoPreviewFrame(isRear: true, seconds: newStart)
         }
         .onChange(of: workKind) { newKind in
             if newKind == .staticImage {
@@ -241,13 +257,62 @@ struct LightStudioView: View {
                         .font(.caption)
                     Slider(value: sideBinding.imageScale, in: 0.6...2.2)
                 }
+            } else if sideBinding.wrappedValue.mode == .video {
+                if isRear {
+                    PhotosPicker(selection: $rearVideoItem, matching: .videos) {
+                        Label(rearConfig.videoURL == nil ? "从相册选择后灯视频" : "更换后灯视频", systemImage: "film")
+                    }
+                } else {
+                    PhotosPicker(selection: $frontVideoItem, matching: .videos) {
+                        Label(frontConfig.videoURL == nil ? "从相册选择前灯视频" : "更换前灯视频", systemImage: "film")
+                    }
+                }
+
+                if isLoadingVideo {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在导入并解析相册视频…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                let vidDur = sideBinding.wrappedValue.videoDuration
+                if vidDur > 0.2 {
+                    let maxStart = max(0.0, vidDur - 0.5)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("截取起始时间")
+                                .font(.caption)
+                            Spacer()
+                            Text(String(format: "%.1fs / %.1fs", sideBinding.wrappedValue.videoStartTime, vidDur))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.teal)
+                        }
+                        if maxStart > 0.1 {
+                            Slider(value: sideBinding.videoStartTime, in: 0...maxStart)
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("画面缩放")
+                        .font(.caption)
+                    Slider(value: sideBinding.imageScale, in: 0.6...2.2)
+                }
+
+                Text(workKind == .dynamicVideo
+                     ? "导出时将自动按 30fps 截取所选片段并封装为车机兼容 H.264 MP4。"
+                     : "当前为静态灯语模式，将截取视频起始帧生成静态 PNG；如需动态播放请切换到「动态灯语」。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             } else {
                 Text("当前侧已关闭（将导出为单侧作品，需车机支持单侧关闭模式）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            if workKind == .dynamicVideo && sideBinding.wrappedValue.mode != .off {
+            if workKind == .dynamicVideo && sideBinding.wrappedValue.mode != .off && sideBinding.wrappedValue.mode != .video {
                 Picker("动态效果", selection: sideBinding.motion) {
                     ForEach(LightStudioMotion.allCases) { m in
                         Text(m.title).tag(m)
@@ -326,6 +391,78 @@ struct LightStudioView: View {
                     } else {
                         frontConfig.image = img
                         frontConfig.imageRevision += 1
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadVideo(_ item: PhotosPickerItem?, isRear: Bool) {
+        guard let item else { return }
+        isLoadingVideo = true
+        Task {
+            defer { Task { @MainActor in self.isLoadingVideo = false } }
+            do {
+                guard let picked = try await item.loadTransferable(type: LightStudioPickedMovie.self) else {
+                    return
+                }
+                let info = await LightStudioRenderer.inspectVideo(url: picked.url)
+                await MainActor.run {
+                    if isRear {
+                        if let old = rearConfig.videoURL, old != picked.url {
+                            try? FileManager.default.removeItem(at: old)
+                        }
+                        rearConfig.videoURL = picked.url
+                        rearConfig.videoDuration = info.duration
+                        rearConfig.videoStartTime = 0
+                        rearConfig.videoPreviewFrame = info.previewFrame
+                        rearConfig.videoRevision += 1
+                    } else {
+                        if let old = frontConfig.videoURL, old != picked.url {
+                            try? FileManager.default.removeItem(at: old)
+                        }
+                        frontConfig.videoURL = picked.url
+                        frontConfig.videoDuration = info.duration
+                        frontConfig.videoStartTime = 0
+                        frontConfig.videoPreviewFrame = info.previewFrame
+                        frontConfig.videoRevision += 1
+                    }
+                    if self.workKind == .staticImage {
+                        self.workKind = .dynamicVideo
+                    }
+                    self.exportIsError = false
+                    self.exportStatus = String(format: "已导入相册视频（%.1f 秒），可拖动截取起点后生成动态灯语包。", info.duration)
+                    store.appendLog("灯语创作导入\(isRear ? "后灯" : "前灯")视频成功（\(String(format: "%.1f", info.duration))s）。")
+                }
+            } catch {
+                await MainActor.run {
+                    self.exportIsError = true
+                    self.exportStatus = "导入相册视频失败：\(error.localizedDescription)"
+                    store.appendLog("灯语创作导入视频失败：\(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    private func refreshVideoPreviewFrame(isRear: Bool, seconds: Double) {
+        let url = isRear ? rearConfig.videoURL : frontConfig.videoURL
+        guard let url else { return }
+        videoPreviewTask?.cancel()
+        videoPreviewTask = Task {
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled else { return }
+            let frame = await Task.detached(priority: .userInitiated) {
+                LightStudioRenderer.extractVideoFrame(url: url, at: seconds)
+            }.value
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                if isRear {
+                    if self.rearConfig.videoURL == url {
+                        self.rearConfig.videoPreviewFrame = frame
+                    }
+                } else {
+                    if self.frontConfig.videoURL == url {
+                        self.frontConfig.videoPreviewFrame = frame
                     }
                 }
             }

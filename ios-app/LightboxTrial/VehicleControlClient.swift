@@ -125,6 +125,47 @@ final class VehicleControlClient: ObservableObject {
         sendControl(capability: "lights", action: "stop_all", args: [:], label: "停止全部灯语")
     }
 
+    func pauseLights() {
+        sendControl(capability: "lights", action: "pause", args: [:], label: "暂停当前灯语")
+    }
+
+    func resumeLights() {
+        sendControl(capability: "lights", action: "resume", args: [:], label: "恢复灯语播放")
+    }
+
+    func applyBuiltinLight(key: String, label: String) {
+        sendControl(capability: "lights", action: "apply_builtin", args: ["key": key], label: "应用内置灯语「\(label)」")
+    }
+
+    func clearLightScene() {
+        sendControl(capability: "lights.scene", action: "clear", args: [:], label: "清除灯语场景")
+    }
+
+    func setGazeScene(enabled: Bool) {
+        sendControl(
+            capability: "lights.scene",
+            action: "set_gaze",
+            args: ["enabled": enabled],
+            label: enabled ? "开启凝视场景" : "关闭凝视场景"
+        )
+    }
+
+    func refreshWallpaperStatus() {
+        sendControl(capability: "wallpaper", action: "status", args: [:], label: "查询车机壁纸状态")
+    }
+
+    func refreshDashcamRemoteStatus() {
+        sendControl(capability: "dashcam", action: "status", args: [:], label: "查询车机记录仪状态")
+    }
+
+    func startDashcamRemote() {
+        sendControl(capability: "dashcam", action: "start", args: [:], label: "远程启动记录仪热点服务")
+    }
+
+    func stopDashcamRemote() {
+        sendControl(capability: "dashcam", action: "stop", args: [:], label: "远程停止记录仪热点服务")
+    }
+
     func syncVehicleStatus() {
         if capabilities.supports(capability: "vehicle_info", action: "status") {
             requestVehicleInfoStatus()
@@ -167,6 +208,19 @@ final class VehicleControlClient: ObservableObject {
             return
         }
 
+        var finalArgs = args
+        let requiresRevision = (capability == "lights" && action == "apply_builtin")
+            || (capability == "lights.scene" && (action == "clear" || action == "set_gaze"))
+        if requiresRevision {
+            let rev = vehicleState["configRevision"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !rev.isEmpty else {
+                lastFeedback = "尚未取得车辆配置版本（configRevision），请先点击「同步状态」后再试。"
+                lastFeedbackIsError = true
+                return
+            }
+            finalArgs["expectedRevision"] = rev
+        }
+
         commandSeq += 1
         let cmdId = "ios-\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36))-\(commandSeq)"
         guard let payload = ControlProtocolCodec.controlCommandMessage(
@@ -174,7 +228,7 @@ final class VehicleControlClient: ObservableObject {
             session: sessionId,
             capability: capability,
             action: action,
-            args: args
+            args: finalArgs
         ) else {
             return
         }
@@ -453,7 +507,17 @@ final class VehicleControlClient: ObservableObject {
                     self?.requestVehicleInfoStatus()
                 }
             }
-        } else if (capability == "lights" || capability == "wallpaper") && action == "status" {
+        } else if capability == "lights" && action == "status" {
+            if capabilities.supports(capability: "wallpaper", action: "status") {
+                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
+                    self?.refreshWallpaperStatus()
+                }
+            } else if capabilities.supports(capability: "vehicle_info", action: "status") {
+                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
+                    self?.requestVehicleInfoStatus()
+                }
+            }
+        } else if capability == "wallpaper" && action == "status" {
             if capabilities.supports(capability: "vehicle_info", action: "status") {
                 scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
                     self?.requestVehicleInfoStatus()

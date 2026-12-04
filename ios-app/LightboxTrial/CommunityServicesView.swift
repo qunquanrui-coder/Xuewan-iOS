@@ -5,6 +5,7 @@ import UIKit
 struct CommunityServicesView: View {
     @ObservedObject var store: AppSessionStore
     @State private var selectedSection = 0
+    @State private var announcementFilter = 0 // 0=全部动态, 1=仅官方公告
 
     // Feedback form state
     @State private var feedbackModule: FeedbackModule = .remoteView
@@ -49,11 +50,24 @@ struct CommunityServicesView: View {
         }
     }
 
-    // MARK: - 1. Official Announcements
+    // MARK: - 1. Official Announcements & Community Feed
+
+    private var filteredAnnouncements: [CommunityAnnouncement] {
+        if announcementFilter == 1 {
+            return store.announcements.filter(\.isOfficial)
+        }
+        return store.announcements
+    }
 
     private var announcementsTab: some View {
         List {
             Section {
+                Picker("筛选", selection: $announcementFilter) {
+                    Text("全部动态").tag(0)
+                    Text("官方公告").tag(1)
+                }
+                .pickerStyle(.segmented)
+
                 Button {
                     store.refreshAnnouncements()
                 } label: {
@@ -63,7 +77,7 @@ struct CommunityServicesView: View {
                         } else {
                             Image(systemName: "megaphone.fill")
                         }
-                        Text(store.isLoadingAnnouncements ? "正在同步官方公告…" : "刷新官方公告")
+                        Text(store.isLoadingAnnouncements ? "正在同步公告与社区动态…" : "刷新公告与社区动态")
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -78,13 +92,13 @@ struct CommunityServicesView: View {
                 }
             }
 
-            Section("最新官方公告（\(store.announcements.count)）") {
-                if store.announcements.isEmpty {
-                    Text("暂未收到官方公告，点击上方按钮刷新。")
+            Section(announcementFilter == 1 ? "官方公告（\(filteredAnnouncements.count)）" : "社区动态与公告（\(filteredAnnouncements.count)）") {
+                if filteredAnnouncements.isEmpty {
+                    Text("暂无动态内容，点击上方按钮刷新。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(store.announcements) { item in
+                    ForEach(filteredAnnouncements) { item in
                         AnnouncementRow(item: item)
                     }
                 }
@@ -380,9 +394,9 @@ private struct AnnouncementRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("官方公告 #\(item.id)")
+                Text(item.isOfficial ? "官方公告 #\(item.id)" : (item.authorName ?? "车友动态 #\(item.id)"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.teal)
+                    .foregroundStyle(item.isOfficial ? Color.teal : Color.indigo)
                 Spacer()
                 if let date = item.createdDate {
                     Text(Self.formatter.string(from: date))

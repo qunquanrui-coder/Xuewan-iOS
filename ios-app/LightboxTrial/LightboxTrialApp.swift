@@ -4,6 +4,7 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
     case dashboard
     case vehicleInfo
     case installer
+    case carMarket
     case carApps
     case dashcam
     case remote
@@ -18,6 +19,7 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
         case .dashboard: return "首页"
         case .vehicleInfo: return "车辆信息"
         case .installer: return "车机安装"
+        case .carMarket: return "应用市场"
         case .carApps: return "应用管理"
         case .dashcam: return "行车记录仪"
         case .remote: return "灯语与远程"
@@ -32,6 +34,7 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
         case .dashboard: return "car.fill"
         case .vehicleInfo: return "gauge"
         case .installer: return "arrow.down.app.fill"
+        case .carMarket: return "bag.fill"
         case .carApps: return "square.grid.2x2.fill"
         case .dashcam: return "video.badge.waveform"
         case .remote: return "sparkles"
@@ -61,6 +64,7 @@ private struct AdaptiveRootView: View {
     @State private var selectedDestination: AppDestination? = .dashboard
     @State private var compactTab: AppDestination = .dashboard
     @State private var showCarAppsSheet = false
+    @State private var showCarMarketSheet = false
     @State private var showCommunitySheet = false
 
     var body: some View {
@@ -112,6 +116,16 @@ private struct AdaptiveRootView: View {
                             }
                     }
                 }
+                .sheet(isPresented: $showCarMarketSheet) {
+                    NavigationStack {
+                        CarMarketView(store: store)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("关闭") { showCarMarketSheet = false }
+                                }
+                            }
+                    }
+                }
                 .sheet(isPresented: $showCommunitySheet) {
                     NavigationStack {
                         CommunityServicesView(store: store)
@@ -138,6 +152,8 @@ private struct AdaptiveRootView: View {
         switch destination {
         case .carApps:
             showCarAppsSheet = true
+        case .carMarket:
+            showCarMarketSheet = true
         case .community:
             showCommunitySheet = true
         case .vehicleInfo:
@@ -164,6 +180,10 @@ private struct AdaptiveRootView: View {
             }
         case .installer:
             ConnectionView(store: store)
+        case .carMarket:
+            NavigationStack {
+                CarMarketView(store: store)
+            }
         case .carApps:
             NavigationStack {
                 CarAppsView(store: store)

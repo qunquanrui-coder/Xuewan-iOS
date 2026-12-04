@@ -161,4 +161,37 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertTrue(snap.sections.count >= 5)
         XCTAssertNotNil(snap.compactSummary)
     }
+
+    func testCommunityAllMessagesAndCarMarketCatalogParsing() {
+        let communityData: [String: Any] = [
+            "messages": [
+                ["id": 20, "text": "官方维护公告", "created_at": 1796302000, "official": true],
+                ["id": 21, "text": "车友分享新灯语", "created_at": 1796303000, "official": false, "nickname": "领克900车主"]
+            ]
+        ]
+        let all = CommunityAnnouncement.parseAllMessages(from: communityData)
+        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(all[0].id, 21)
+        XCTAssertFalse(all[0].isOfficial)
+        XCTAssertEqual(all[0].authorName, "领克900车主")
+        XCTAssertTrue(all[1].isOfficial)
+
+        let marketJSON = """
+        [{"id":9,"name":"汽水音乐","category":"音乐","version":"1.0.11","description":"方控版","features":[["🎵","方向盘切歌"]],"packages":[{"id":42,"name":"腾讯会议包名版","package_name":"com.tencent.wemeet.app","note":"推荐","apk_size":0,"download_count":2082,"is_primary":true}]}]
+        """.data(using: .utf8)!
+        let catalog = CarMarketApp.parseCatalog(from: marketJSON)
+        XCTAssertEqual(catalog.categories, ["音乐"])
+        XCTAssertEqual(catalog.apps.count, 1)
+        XCTAssertEqual(catalog.apps[0].packages.first?.id, 42)
+
+        let webLink = "{\"url\":\"http://4275.com/hgj0kt\",\"source\":\"url\"}".data(using: .utf8)!
+        let parsedWeb = CarMarketApp.parseDownloadURL(from: webLink)
+        XCTAssertNotNil(parsedWeb)
+        XCTAssertEqual(parsedWeb?.isDirectAPK, false)
+
+        let directLink = "{\"url\":\"https://cdn.example.com/app.apk\"}".data(using: .utf8)!
+        let parsedDirect = CarMarketApp.parseDownloadURL(from: directLink)
+        XCTAssertNotNil(parsedDirect)
+        XCTAssertEqual(parsedDirect?.isDirectAPK, true)
+    }
 }
