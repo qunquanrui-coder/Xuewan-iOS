@@ -1,6 +1,6 @@
 # 车机连接（LIGHTBOX iOS 客户端）
 
-面向领克 900（Flyme Auto 2.5）车主的原生 SwiftUI iOS 客户端，参照官方 LIGHTBOX Android 手机端（`3.6.7 / build 43`）实现全部授权能力。最低支持 **iOS 16.0**，采用 iOS 27.2 SDK 构建并原生适配 iPhone Duo 内外屏折叠切换。当前版本为 **0.8.0（Build 20）**。
+面向领克 900（Flyme Auto 2.5）车主的原生 SwiftUI iOS 客户端，参照官方 LIGHTBOX Android 手机端（`3.6.7 / build 43`）实现全部授权能力。最低支持 **iOS 16.0**，采用 iOS 27.2 SDK 构建并原生适配 iPhone Duo 内外屏折叠切换。当前版本为 **0.8.2（Build 22）**。
 
 | 能力模块 | 当前实现 |
 | --- | --- |

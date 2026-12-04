@@ -386,4 +386,85 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertTrue(engKeys.contains("battery.high_voltage.insulation_kohm"))
         XCTAssertTrue(engKeys.contains("thermal.coolant_temp_c"))
     }
+
+    func testVehicleTelemetrySchema7OverviewAndEngineeringDisclosure() {
+        let flat = [
+            "battery.available": "1",
+            "battery.high_voltage.display_soc_pct": "68",
+            "battery.high_voltage.available_discharge_kwh": "28",
+            "battery.high_voltage.capacity_ah": "130",
+            "battery.low_voltage.voltage_v": "14.2",
+            "climate.front_c": "24",
+            "climate.rear_c": "22",
+            "suspension.height_label": "高 2",
+            "suspension.target_height_label": "高 2",
+            "suspension.front_left_offset_mm": "3",
+            "trip.available": " 1 ",
+            "trip.range.electric_km": "120",
+            "trip.range.fuel_km": "600",
+            "trip.range.combined_km": "720",
+            "trip.fuel.range_km": "600",
+            "trip.fuel.level_pct": "80",
+            "trip.fuel.level_l": "44",
+            "trip.trip.total_odometer_km": "12345.6",
+            "owner_insights.charging.active": "0",
+            "owner_insights.charging.actual_power_kw": "0",
+            "owner_insights.charging.charger_voltage_v": "0",
+            "owner_insights.vehicle_health.washer_fluid_low": "1",
+            "owner_insights.vehicle_health.coolant_low": "0",
+            "energy_usage.cooling.battery_pump_power_w": "15",
+            "fuel.sensor_resistance_ohm": "130",
+            "history.latest.odometer_km": "11000"
+        ]
+        let snapshot = VehicleTelemetrySnapshot.parse(from: flat)
+        XCTAssertEqual(snapshot.availableSectionCount, 2)
+        XCTAssertEqual(snapshot.batteryPercent, "68%")
+        XCTAssertEqual(snapshot.evRangeKm, "120 km")
+        XCTAssertEqual(snapshot.fuelRangeKm, "600 km")
+        XCTAssertEqual(snapshot.totalRangeKm, "720 km")
+        XCTAssertEqual(snapshot.fuelLevel, "80% (44 L)")
+        XCTAssertEqual(snapshot.odometerKm, "12345.6 km")
+        XCTAssertEqual(snapshot.cabinTemp, "24°C")
+
+        let primary = Set(snapshot.primarySections.flatMap { $0.metrics.map(\.rawKey) })
+        XCTAssertEqual(primary, ["climate.rear_c", "owner_insights.vehicle_health.washer_fluid_low"])
+
+        let engineering = Set(snapshot.engineeringSections.flatMap { $0.metrics.map(\.rawKey) })
+        XCTAssertTrue(engineering.isSuperset(of: [
+            "battery.high_voltage.capacity_ah", "battery.high_voltage.available_discharge_kwh",
+            "battery.low_voltage.voltage_v", "suspension.front_left_offset_mm",
+            "owner_insights.charging.charger_voltage_v", "owner_insights.charging.actual_power_kw",
+            "energy_usage.cooling.battery_pump_power_w", "fuel.sensor_resistance_ohm",
+            "history.latest.odometer_km"
+        ]))
+        XCTAssertFalse(engineering.contains("owner_insights.vehicle_health.coolant_low"))
+
+        let historical = VehicleTelemetrySnapshot.parse(from: [
+            "history.latest.odometer_km": "11000",
+            "history.latest.fuel_level_l": "33"
+        ])
+        XCTAssertNil(historical.odometerKm)
+        XCTAssertNil(historical.fuelLevel)
+    }
+
+    func testVehicleTelemetryTireWarningsStayWithTheCorrectWheel() {
+        let snapshot = VehicleTelemetrySnapshot.parse(from: [
+            "tires.front_left.pressure_kpa": "240",
+            "tires.front_left.pressure_warning": "0",
+            "tires.front_right.pressure_kpa": "0",
+            "tires.front_right.fast_loss_warning": "1",
+            "tires.front_right.temperature_warning": "true",
+            "tires.rl_warning": "false",
+            "tires.rr.status": "low",
+            "tires.rr.pressure_kpa": "1e25"
+        ])
+        let tires = Dictionary(uniqueKeysWithValues: snapshot.tires.map { ($0.id, $0) })
+        XCTAssertEqual(tires["fl"]?.pressure, "240 kPa (2.40 bar)")
+        XCTAssertEqual(tires["fl"]?.status, "正常")
+        XCTAssertNil(tires["fr"]?.pressure)
+        XCTAssertEqual(tires["fr"]?.status, "快速漏气 / 胎温异常")
+        XCTAssertEqual(tires["rl"]?.status, "正常")
+        XCTAssertNil(tires["rr"]?.pressure)
+        XCTAssertEqual(tires["rr"]?.status, "偏低 / 低")
+    }
 }

@@ -104,8 +104,6 @@ struct VehicleInfoView: View {
                                 }
                             }
                             .font(.subheadline)
-                        } footer: {
-                            Text("已自动隐藏无效/未初始化传感器参数，并将电芯电压、绝缘阻值、热管理等维修工程项收起在此处。")
                         }
                     }
                 } else {
@@ -431,15 +429,13 @@ struct VehicleInfoView: View {
         if let v = s.suspensionHeight {
             list.append(.init(id: "susp", title: "空气悬架", value: v, icon: "arrow.up.and.down.circle", accent: .pink))
         }
-        if let v = s.lowVoltageV {
-            list.append(.init(id: "lv", title: "12V 小电瓶", value: v, icon: "car.battery", accent: .yellow))
-        }
         return list
     }
 
     private func isTireAbnormal(_ status: String?) -> Bool {
         guard let s = status?.lowercased(), !s.isEmpty else { return false }
-        return s.contains("warn") || s.contains("alarm") || s.contains("low") || s.contains("high") || s.contains("异常") || s.contains("警")
+        return ["warn", "alarm", "fault", "low", "high", "异常", "警", "漏气", "低电", "故障", "偏低", "偏高"]
+            .contains { s.contains($0) }
     }
 
     private var phaseColor: Color {

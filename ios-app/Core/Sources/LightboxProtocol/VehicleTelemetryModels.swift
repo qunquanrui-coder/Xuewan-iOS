@@ -92,7 +92,9 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
     public var isEmpty: Bool {
         primarySections.isEmpty && engineeringSections.isEmpty && sections.isEmpty
             && tires.allSatisfy { !$0.hasData }
-            && batteryPercent == nil && odometerKm == nil && evRangeKm == nil && totalRangeKm == nil && fuelLevel == nil
+            && [batteryPercent, evRangeKm, fuelRangeKm, totalRangeKm, fuelLevel, odometerKm,
+                gear, speedKmh, cabinTemp, outsideTemp, suspensionHeight, chargingState, driveMode, lowVoltageV]
+                .allSatisfy { $0 == nil }
     }
 
     public var compactSummary: String? {
@@ -132,10 +134,21 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         engineeringSections: []
     )
 
+    private static func isTruthyFlag(_ raw: String?) -> Bool {
+        guard let raw else { return false }
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return norm == "true" || norm == "1" || norm == "yes"
+    }
+
+    private static func isFalsyFlag(_ raw: String?) -> Bool {
+        guard let raw else { return false }
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return norm == "false" || norm == "0" || norm == "no"
+    }
+
     public static func officialAvailableSectionCount(in flatState: [String: String]) -> Int {
         officialAvailableKeys.reduce(0) { count, key in
-            let isAvail = flatState[key]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
-            return count + (isAvail ? 1 : 0)
+            count + (isTruthyFlag(flatState[key]) ? 1 : 0)
         }
     }
 
@@ -210,8 +223,12 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         ]) ?? firstEntryAcross(prefixes: ["battery", "powertrain", "driving", "energy_usage"], containing: ["display_soc", "soc_pct", "soc_percent", "battery_pct", "soc"])?.value
         let batteryPercent = rawBattery.map { formatCleanNumber($0, maxDecimals: 1, unit: "%") }
 
-        // 2. EV Range (search broadly across battery, powertrain, driving, trip, energy_usage, range)
+        // 2. EV Range (supports Lynk & Co 900 schemaVersion 7 `trip.range.electric_km` plus legacy schemas)
         let rawEvRange = firstValue(exact: [
+            "trip.range.electric_km",
+            "trip.range.ev_km",
+            "trip.electric_range_km",
+            "trip.ev_range_km",
             "battery.high_voltage.ev_range_km",
             "battery.high_voltage.range_km",
             "battery.high_voltage.remaining_range_km",
@@ -229,27 +246,30 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "powertrain.ev_range_km",
             "powertrain.electric_range_km",
             "powertrain.range.ev_km",
+            "powertrain.range.electric_km",
             "powertrain.ev_range",
             "driving.ev_range_km",
             "driving.electric_range_km",
             "driving.range.ev_km",
             "driving.evrange",
             "driving.ev_range",
-            "trip.ev_range_km",
             "energy_usage.ev_range_km",
             "range.ev_km",
             "range.electric_km"
         ]) ?? firstEntryAcross(
-            prefixes: ["battery", "powertrain", "driving", "trip", "energy_usage", "range"],
-            containing: ["ev_range", "electric_range", "pure_ev_range", "battery_range", "ev_endurance", "endurance_km"]
+            prefixes: ["trip", "battery", "powertrain", "driving", "energy_usage", "range"],
+            containing: ["range.electric", "range.ev", "ev_range", "electric_range", "pure_ev_range", "battery_range", "ev_endurance", "endurance_km"]
         )?.value ?? firstEntryAcross(
             prefixes: ["battery"],
             containing: ["range_km", "remaining_range", "range", "endurance"]
         )?.value
         let evRangeKm = rawEvRange.map { formatCleanNumber($0, maxDecimals: 1, unit: "km") }
 
-        // 3. Fuel Range (for PHEV / Lynk & Co 900 EM-P)
+        // 3. Fuel Range (for PHEV / Lynk & Co 900 EM-P: `trip.range.fuel_km`, `trip.fuel.range_km`)
         let rawFuelRange = firstValue(exact: [
+            "trip.range.fuel_km",
+            "trip.fuel.range_km",
+            "trip.fuel_range_km",
             "powertrain.fuel_range_km",
             "powertrain.fuel.range_km",
             "powertrain.range.fuel_km",
@@ -260,24 +280,29 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "driving.range.fuel_km",
             "fuel.range_km",
             "range.fuel_km",
-            "energy_usage.fuel_range_km",
-            "trip.fuel_range_km"
+            "energy_usage.fuel_range_km"
         ]) ?? firstEntryAcross(
-            prefixes: ["powertrain", "driving", "fuel", "range", "trip", "energy_usage"],
-            containing: ["fuel_range", "oil_range", "gas_range", "ice_range", "range_fuel"]
+            prefixes: ["trip", "powertrain", "driving", "fuel", "range", "energy_usage"],
+            containing: ["range.fuel", "fuel.range", "fuel_range", "oil_range", "gas_range", "ice_range", "range_fuel"]
         )?.value
         let fuelRangeKm = rawFuelRange.map { formatCleanNumber($0, maxDecimals: 1, unit: "km") }
 
-        // 4. Total / Combined Range (auto-sum EV + Fuel if car only reports individual ranges)
+        // 4. Total / Combined Range (`trip.range.combined_km`, or auto-sum EV + Fuel)
         let rawTotalRange = firstValue(exact: [
+            "trip.range.combined_km",
+            "trip.range.total_km",
+            "trip.combined_range_km",
+            "trip.total_range_km",
             "driving.total_range_km",
             "driving.combined_range_km",
             "driving.remaining_range_km",
             "driving.range.total_km",
+            "driving.range.combined_km",
             "powertrain.total_range_km",
             "powertrain.combined_range_km",
             "powertrain.remaining_range_km",
             "powertrain.range.total_km",
+            "powertrain.range.combined_km",
             "powertrain.hybrid_range_km",
             "driving.totalrange",
             "driving.total_range",
@@ -285,7 +310,6 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "powertrain.total_range",
             "powertrain.combinedrange",
             "powertrain.combined_range",
-            "trip.total_range_km",
             "energy_usage.total_range_km",
             "range.total_km",
             "range.combined_km",
@@ -293,8 +317,8 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "driving.range",
             "powertrain.range_km"
         ]) ?? firstEntryAcross(
-            prefixes: ["powertrain", "driving", "trip", "energy_usage", "range", "owner_insights"],
-            containing: ["total_range", "combined_range", "hybrid_range", "cruising_range", "remaining_range"]
+            prefixes: ["trip", "powertrain", "driving", "energy_usage", "range", "owner_insights"],
+            containing: ["range.combined", "range.total", "total_range", "combined_range", "hybrid_range", "cruising_range", "remaining_range"]
         )?.value
         let totalRangeKm: String?
         if let rawTotalRange {
@@ -307,8 +331,11 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             totalRangeKm = nil
         }
 
-        // 5. Remaining Fuel (supports BOTH % and Liters accurately!)
-        let rawFuelEntry = firstEntry(exact: [
+        // 5. Remaining Fuel (supports BOTH % and Liters; shows `88% (49 L)` when both are reported!)
+        let rawFuelPct = firstValue(exact: [
+            "trip.fuel.level_pct",
+            "trip.fuel.remaining_pct",
+            "trip.fuel_level_pct",
             "powertrain.fuel_level_pct",
             "powertrain.fuel.level_pct",
             "powertrain.fuel.remaining_pct",
@@ -318,36 +345,59 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "powertrain.fuelpercent",
             "powertrain.fuel_percent",
             "powertrain.remaining_fuel_pct",
-            "powertrain.fuel_remaining_l",
-            "powertrain.fuel.remaining_l",
-            "powertrain.fuel_volume_l",
-            "powertrain.fuel_l",
             "driving.fuel_level_pct",
             "driving.fuel_pct",
-            "driving.fuel_remaining_l",
+            "powertrain.fuel_level",
+            "driving.fuel_level",
             "fuel.level_pct",
             "fuel.remaining_pct",
-            "fuel.remaining_l",
             "fuel.level",
             "battery.fuel_level_pct",
             "battery.fuellevel",
             "battery.fuel_level",
             "energy_usage.fuel_level_pct"
         ]) ?? firstEntryAcross(
-            prefixes: ["powertrain", "driving", "fuel", "energy_usage", "battery", "trip"],
-            containing: ["fuel_level", "fuel_pct", "fuel_percent", "remaining_fuel", "fuel_remaining", "fuel_volume", "tank_level", "oil_level"],
+            prefixes: ["trip", "powertrain", "driving", "fuel", "energy_usage", "battery"],
+            containing: ["fuel.level_pct", "fuel_level_pct", "fuel_pct", "fuel_percent", "remaining_fuel_pct", "tank_level"],
             excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "range", "consumption", "economy", "avg", "average", "rate", "cost", "price", "used", "status", "warning", "low"]
-        )
-        let fuelLevel: String? = rawFuelEntry.map { entry in
-            let k = entry.key
-            if k.hasSuffix("_l") || k.contains("liter") || k.contains("volume") {
-                return formatCleanNumber(entry.value, maxDecimals: 1, unit: "L")
-            }
-            return formatCleanNumber(entry.value, maxDecimals: 1, unit: "%")
+        )?.value
+        let rawFuelLiters = firstValue(exact: [
+            "trip.fuel.level_l",
+            "trip.fuel.remaining_l",
+            "trip.fuel_level_l",
+            "powertrain.fuel_remaining_l",
+            "powertrain.fuel.remaining_l",
+            "powertrain.fuel_volume_l",
+            "powertrain.fuel_l",
+            "driving.fuel_remaining_l",
+            "fuel.remaining_l",
+            "fuel.level_l"
+        ]) ?? firstEntryAcross(
+            prefixes: ["trip", "powertrain", "driving", "fuel"],
+            containing: ["fuel.level_l", "fuel_level_l", "fuel_remaining_l", "fuel_volume", "fuel_l"],
+            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "range", "consumption", "oldest", "per_100km"]
+        )?.value
+        let fuelLevel: String?
+        if let pct = rawFuelPct, let liters = rawFuelLiters {
+            fuelLevel = "\(formatCleanNumber(pct, maxDecimals: 1, unit: "%")) (\(formatCleanNumber(liters, maxDecimals: 1, unit: "L")))"
+        } else if let pct = rawFuelPct {
+            fuelLevel = formatCleanNumber(pct, maxDecimals: 1, unit: "%")
+        } else if let liters = rawFuelLiters {
+            fuelLevel = formatCleanNumber(liters, maxDecimals: 1, unit: "L")
+        } else {
+            fuelLevel = nil
         }
 
-        // 6. Cumulative Odometer (search broadly across driving, trip, owner_insights, powertrain, odometer, vehicle)
+        // 6. Cumulative Odometer (`trip.trip.total_odometer_km` in schemaVersion 7)
         let rawOdo = firstValue(exact: [
+            "trip.trip.total_odometer_km",
+            "trip.total_odometer_km",
+            "trip.odometer_km",
+            "trip.odometer",
+            "trip.total_mileage_km",
+            "trip.total_distance_km",
+            "trip.totalmileage",
+            "trip.total_mileage",
             "driving.odometer_km",
             "driving.total_mileage_km",
             "driving.total_distance_km",
@@ -358,12 +408,6 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "driving.total_mileage",
             "driving.mileage_km",
             "driving.mileage",
-            "trip.odometer_km",
-            "trip.odometer",
-            "trip.total_mileage_km",
-            "trip.total_distance_km",
-            "trip.totalmileage",
-            "trip.total_mileage",
             "owner_insights.odometer_km",
             "owner_insights.total_mileage_km",
             "owner_insights.total_distance_km",
@@ -374,27 +418,31 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "total_mileage_km",
             "total_distance_km"
         ]) ?? firstEntryAcross(
-            prefixes: ["driving", "trip", "owner_insights", "powertrain", "odometer", "vehicle", "energy_usage"],
-            containing: ["odometer", "total_mileage", "total_distance", "cumulative_mileage", "odo_km", "mileage_km", "mileage"],
-            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "trip_a", "trip_b", "since", "charge", "last", "today", "month", "week", "service", "maintenance", "next", "remaining", "range"]
+            prefixes: ["trip", "driving", "owner_insights", "powertrain", "odometer", "vehicle", "energy_usage"],
+            containing: ["total_odometer", "odometer", "total_mileage", "total_distance", "cumulative_mileage", "odo_km", "mileage_km", "mileage"],
+            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "trip_a", "trip_b", "since", "charge", "last", "today", "month", "week", "service", "maintenance", "next", "remaining", "range", "oldest"]
         )?.value
         let odometerKm = rawOdo.map { formatCleanNumber($0, maxDecimals: 1, unit: "km") }
 
         let rawGear = firstValue(exact: [
+            "vehicle.gear", "vehicle_live.gear",
             "driving.gear", "driving.gear_name", "driving.gear_position", "driving.gearname", "powertrain.gear"
-        ]) ?? firstEntryAcross(prefixes: ["driving", "powertrain"], containing: ["gear"])?.value
+        ]) ?? firstEntryAcross(prefixes: ["vehicle", "vehicle_live", "driving", "powertrain"], containing: ["gear"], excluding: ["age", "agems", "age_ms", "available", "valid", "quality", "qf", "code", "raw"])?.value
         let gear = rawGear.map { localizeEnumValue($0, subKey: "gear") }
 
         let rawSpeed = firstValue(exact: [
+            "vehicle.speedkmh", "vehicle_live.speed_kmh",
             "driving.speed_kmh", "driving.vehicle_speed_kmh", "driving.speed", "driving.speedkmh", "driving.vehiclespeed"
-        ]) ?? firstEntryAcross(prefixes: ["driving"], containing: ["speed_kmh", "vehicle_speed", "speed"])?.value
+        ]) ?? firstEntryAcross(prefixes: ["vehicle", "vehicle_live", "driving"], containing: ["speed_kmh", "speedkmh", "vehicle_speed"], excluding: ["wheel_speed", "age", "agems", "age_ms", "quality", "qf"])?.value
         let speedKmh = rawSpeed.map { formatCleanNumber($0, maxDecimals: 1, unit: "km/h") }
 
         let rawCabinTemp = firstValue(exact: [
+            "climate.front_c",
             "climate.cabin_temp_c", "climate.interior_temp_c", "climate.cabintemp", "climate.cabin_temp",
             "climate.interiortemp", "climate.interior_temp", "climate.insidetemp", "climate.inside_temp",
-            "climate.temp_c", "climate.temp", "environment.cabin_temp_c", "environment.cabin_temp"
-        ]) ?? firstEntryAcross(prefixes: ["climate", "environment"], containing: ["cabin_temp", "interior_temp", "inside_temp"])?.value
+            "climate.temp_c", "climate.temp",
+            "environment.cabin_temp_c", "environment.cabin_temp"
+        ]) ?? firstEntryAcross(prefixes: ["climate", "environment"], containing: ["cabin_temp", "interior_temp", "inside_temp", "front_c"])?.value
         let cabinTemp = rawCabinTemp.map { formatCleanNumber($0, maxDecimals: 1, unit: "°C") }
 
         let rawOutsideTemp = firstValue(exact: [
@@ -412,9 +460,10 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         let suspensionHeight = rawSuspension.map { localizeEnumValue($0, subKey: "suspension") }
 
         let rawCharging = firstValue(exact: [
+            "owner_insights.charging.state", "owner_insights.charging.status",
             "battery.charging.state", "battery.charging.status", "battery.charging_state",
             "battery.chargingstate", "battery.chargestatus", "battery.charge_status", "battery.charging"
-        ]) ?? firstEntryAcross(prefixes: ["battery", "powertrain"], containing: ["charging_state", "charge_status", "charging.state"])?.value
+        ]) ?? firstEntryAcross(prefixes: ["owner_insights", "battery", "powertrain"], containing: ["charging.state", "charging_state", "charge_status"])?.value
         let chargingState = rawCharging.map { localizeEnumValue($0, subKey: "charging_state") }
 
         let rawDriveMode = firstValue(exact: [
@@ -436,12 +485,11 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             ("rr", "右后轮", ["rr", "rearright", "rear_right", "rightrear", "right_rear"])
         ]
         let tires: [VehicleTireReading] = tireSpecs.map { spec in
-            let pressure = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["pressure", "kpa", "bar", "psi"])
+            let pressure = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["pressure", "kpa", "bar", "psi"], excluding: ["warning", "alarm", "status", "stale", "low"])
                 .map { formatTirePressure($0) }
-            let temp = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["temp", "celsius", "_c"])
+            let temp = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["temp", "celsius", "_c"], excluding: ["warning", "alarm", "status", "stale", "low"])
                 .map { formatCleanNumber($0, maxDecimals: 1, unit: "°C") }
-            let status = findTireField(in: lowerMap, wheelAliases: spec.aliases, metricHints: ["status", "warning", "alarm", "state"])
-                .map { localizeEnumValue($0, subKey: "tire_status") }
+            let status = resolveTireStatus(in: lowerMap, wheelAliases: spec.aliases)
             return VehicleTireReading(
                 id: spec.id,
                 positionTitle: spec.title,
@@ -450,30 +498,32 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
                 status: status
             )
         }
-        let hasTireDiagramData = tires.contains(where: \.hasData)
-
-        // Group telemetry namespaces into clean Chinese sections, splitting everyday owner metrics from engineering/repair metrics
+        // Group telemetry namespaces into clean Chinese sections, ordered by everyday owner priority
         let sectionCatalog: [(id: String, title: String, icon: String)] = [
-            ("battery", "电池与充电", "battery.100.bolt"),
-            ("powertrain", "动力与油量", "fuelpump.fill"),
-            ("driving", "行驶与里程", "speedometer"),
             ("trip", "行程与续航", "map"),
-            ("energy_usage", "能耗统计", "bolt.circle"),
+            ("battery", "电池与充电", "battery.100.bolt"),
             ("climate", "空调与座舱", "thermometer.medium"),
             ("suspension", "空气悬架", "arrow.up.and.down.circle"),
+            ("owner_insights", "用车洞察", "chart.bar.doc.horizontal"),
+            ("thermal", "机油与热管理", "flame"),
+            ("energy_usage", "能耗统计", "bolt.circle"),
+            ("driving", "行驶状态", "speedometer"),
             ("environment", "车外环境", "cloud.sun.fill"),
             ("tires", "四轮胎压与胎温", "car.circle"),
-            ("owner_insights", "用车洞察", "chart.bar.doc.horizontal"),
-            ("thermal", "热管理系统", "flame"),
+            ("powertrain", "动力系统", "fuelpump.fill"),
             ("range", "续航详情", "road.lanes"),
             ("fuel", "燃油详情", "fuelpump"),
-            ("odometer", "里程详情", "gauge")
+            ("odometer", "里程详情", "gauge"),
+            ("history", "历史采样", "clock")
         ]
+
+        let isChargingActive = isTruthyFlag(lowerMap["owner_insights.charging.active"])
+            || isTruthyFlag(lowerMap["battery.charging.active"])
+        let isExternalDischargeActive = isTruthyFlag(lowerMap["owner_insights.external_discharge.active"])
 
         var allSections: [VehicleTelemetrySection] = []
         var primarySections: [VehicleTelemetrySection] = []
         var engineeringSections: [VehicleTelemetrySection] = []
-        var consumedPrefixes: Set<String> = []
 
         for entry in sectionCatalog {
             let prefix = entry.id + "."
@@ -481,7 +531,6 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
                 .filter { $0.key.lowercased().hasPrefix(prefix) }
                 .sorted { $0.key < $1.key }
             guard !matching.isEmpty else { continue }
-            consumedPrefixes.insert(entry.id)
 
             var allMetrics: [VehicleTelemetryMetric] = []
             var ownerMetrics: [VehicleTelemetryMetric] = []
@@ -490,7 +539,8 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             for (rawKey, rawVal) in matching {
                 let trimmed = rawVal.trimmingCharacters(in: .whitespacesAndNewlines)
                 let subKey = String(rawKey.dropFirst(prefix.count))
-                if shouldHideTechnicalSubKey(subKey) { continue }
+                let lowerSub = subKey.lowercased()
+                if shouldHideTechnicalSubKey(namespace: entry.id, subKey: subKey) { continue }
                 guard isMeaningfulValue(subKey: subKey, value: trimmed) else { continue }
                 if isInactiveDiagnosticFlag(subKey: subKey, value: trimmed) { continue }
 
@@ -501,7 +551,21 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
                 )
                 allMetrics.append(metric)
 
-                if isEngineeringMetric(namespace: entry.id, subKey: subKey) {
+                let showForCurrentStatus: Bool
+                switch (entry.id, lowerSub) {
+                case ("owner_insights", "charging.actual_power_kw"):
+                    showForCurrentStatus = isChargingActive
+                case ("owner_insights", _) where lowerSub.hasPrefix("external_discharge."):
+                    showForCurrentStatus = isExternalDischargeActive
+                case ("owner_insights", _) where lowerSub.hasPrefix("vehicle_health."):
+                    showForCurrentStatus = isTruthyFlag(trimmed)
+                case ("suspension", "target_height_label"):
+                    showForCurrentStatus = trimmed != rawSuspension
+                default:
+                    showForCurrentStatus = true
+                }
+
+                if isEngineeringMetric(namespace: entry.id, subKey: subKey) || !showForCurrentStatus {
                     engMetrics.append(metric)
                 } else {
                     ownerMetrics.append(metric)
@@ -516,8 +580,7 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
                     metrics: allMetrics
                 ))
             }
-            // Don't repeat 4-wheel tire rows in primarySections when the visual car diagram is already shown.
-            if !ownerMetrics.isEmpty && !(entry.id == "tires" && hasTireDiagramData) {
+            if !ownerMetrics.isEmpty {
                 primarySections.append(VehicleTelemetrySection(
                     id: entry.id,
                     title: entry.title,
@@ -535,7 +598,7 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             }
         }
 
-        let availCount = officialAvailableSectionCount(in: flatState)
+        let availCount = officialAvailableSectionCount(in: lowerMap)
         return VehicleTelemetrySnapshot(
             hasOfficialAvailability: availCount > 0,
             availableSectionCount: availCount,
@@ -578,9 +641,8 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         if invalidValueTokens.contains(lower) { return false }
 
         if let num = Double(trimmed) {
-            if !num.isFinite { return false }
-            let roundedInt = Int(num.rounded())
-            if abs(num - Double(roundedInt)) < 1e-6 && invalidNumericSentinels.contains(roundedInt) {
+            guard let roundedInt = Int(exactly: num.rounded()) else { return false }
+            if abs(num - Double(roundedInt)) < 1e-6, invalidNumericSentinels.contains(roundedInt) {
                 return false
             }
             let lowerKey = subKey.lowercased()
@@ -592,7 +654,8 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             if (lowerKey.hasSuffix("_pct") || lowerKey.hasSuffix("_percent")) && (num < 0 || num > 105) {
                 return false
             }
-            if (leaf.contains("pressure") || lowerKey.hasSuffix("_kpa") || lowerKey.hasSuffix("_bar")) && num <= 0 {
+            if (leaf == "pressure" || lowerKey.hasSuffix("_kpa") || lowerKey.hasSuffix("_bar")
+                || lowerKey.hasSuffix("_psi")) && num <= 0 {
                 return false
             }
             if (leaf.contains("cell_max") || leaf.contains("cell_min")) && num <= 0 {
@@ -611,75 +674,148 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             return false
         }
         let lowerKey = subKey.lowercased()
-        let diagnosticTokens = ["fault", "error", "warning", "alarm", "leak", "overheat", "abnormal", "alert", "dtc", "malfunction"]
+        let diagnosticTokens = [
+            "fault", "error", "warning", "alarm", "leak", "overheat", "abnormal",
+            "alert", "dtc", "malfunction", "_low"
+        ]
         return diagnosticTokens.contains(where: { lowerKey.contains($0) })
     }
 
-    private static func shouldHideTechnicalSubKey(_ subKey: String) -> Bool {
+    private static func shouldHideTechnicalSubKey(namespace: String, subKey: String) -> Bool {
+        let ns = namespace.lowercased()
         let lower = subKey.lowercased()
         let leaf = lower.split(separator: ".").last.map(String.init) ?? lower
+
+        // Permanently hide raw CAN-bus reverse-engineering debug trees (~250 noisy fields in schema v7)
+        if lower.hasPrefix("decoded_signal_meta.") || lower.hasPrefix("decoded_signals.") {
+            return true
+        }
+        // `powertrain.elec_motor_2.*` duplicates `isg_motor.*`; `powertrain.*.label` & `dc_power.kind` are dev notes
+        if ns == "powertrain", lower.hasPrefix("elec_motor_2.") || lower == "dc_power.kind" {
+            return true
+        }
+
         let hiddenExact: Set<String> = [
-            "available", "supported", "valid", "ok", "revision", "configrevision", "config_revision",
-            "updated_at", "updatedat", "timestamp", "ts", "age_ms", "age_sec", "source", "provider",
+            "available", "supported", "valid", "ok", "read_only", "readonly",
+            "revision", "configrevision", "config_revision",
+            "updated_at", "updatedat", "sampled_at", "timestamp", "ts", "age_ms", "age_sec", "agems",
+            "source", "provider", "source_label", "electric_source",
             "raw", "raw_value", "raw_code", "code", "error", "reason", "schema", "version",
-            "stale", "cached", "available_count", "field_count", "sample_count", "id", "index"
+            "stale", "cached", "fresh", "frame", "kind", "unit",
+            "available_count", "field_count", "sample_count", "id", "index",
+            "power_pair_ready", "sensor_status", "unit_confirmed",
+            "physical_mapping_confirmed", "ecu_validity_confirmed",
+            "front_sensor_fan_running", "rear_sensor_fan_running"
         ]
         if hiddenExact.contains(lower) || hiddenExact.contains(leaf) {
             return true
         }
         let hiddenSuffixes = [
             ".available", ".supported", ".valid", "_available", "_supported", "_valid",
-            "_raw", "_code", "_ts", "_timestamp", "_updated_at", "_age_ms", "_age_sec"
+            "_raw", "_code", "_ts", "_timestamp", "_updated_at", "_age_ms", "_age_sec", "agems",
+            "_quality", "_qf", "_confirmed", "_sensor_fan_running", "_source_label"
         ]
         return hiddenSuffixes.contains(where: { lower.hasSuffix($0) })
     }
 
-    /// Classifies repair/BMS/thermal engineering metrics so the default view stays clean for everyday owners.
-    public static func isEngineeringMetric(namespace: String, subKey: String) -> Bool {
-        let ns = namespace.lowercased()
-        let lower = subKey.lowercased()
-        if ns == "thermal" { return true }
-        let engFragments = [
-            "cell_max", "cell_min", "cell_diff", "cell_delta", "cell_v", "cell_temp",
-            "insulation", "kohm", "ohm",
-            "charge_limit", "discharge_limit", "soce", "energy_condition", "soh",
-            "current_a", "bus_voltage", "pack_voltage", "pack_current",
-            "coolant", "inverter", "motor_temp", "compressor", "valve", "pump", "pwm", "duty",
-            "resistance", "impedance", "torque_limit", "rpm", "can_", "vhal_", "adc", "sensor_id",
-            "high_voltage.voltage", "high_voltage.current", "high_voltage.power_limit"
+    // Everyday details that add to the overview cards and four-wheel diagram.
+    private static let ownerDetailKeys: [String: Set<String>] = [
+        "trip": ["fuel.average_consumption_l_per_100km", "trip.distance_km", "trip.driving_minutes"],
+        "battery": ["charging.remaining_min", "charging.remaining_minutes", "charging.target_soc_pct"],
+        "climate": ["rear_c", "rear_temp_c", "ac_on", "hvac_on"],
+        "suspension": ["target_height_label"],
+        "owner_insights": [
+            "charging.actual_power_kw",
+            "external_discharge.active", "external_discharge.actual_power_kw",
+            "external_discharge.session_energy_kwh",
+            "vehicle_health.coolant_low", "vehicle_health.washer_fluid_low",
+            "vehicle_health.fuel_leak_warning", "vehicle_health.hydraulic_leak_warning",
+            "vehicle_health.warning"
         ]
-        if engFragments.contains(where: { lower.contains($0) }) {
-            return true
+    ]
+
+    public static func isEngineeringMetric(namespace: String, subKey: String) -> Bool {
+        ownerDetailKeys[namespace.lowercased()]?.contains(subKey.lowercased()) != true
+    }
+
+    private static func tireMetricKey(_ subKey: String, wheelAliases: [String]) -> String? {
+        let wrappedKey = "_\(subKey.replacingOccurrences(of: ".", with: "_"))_"
+        for alias in wheelAliases {
+            if let wheel = wrappedKey.range(of: "_\(alias)_") {
+                let metric = wrappedKey[wheel.upperBound...].dropLast()
+                if !metric.isEmpty { return String(metric) }
+                return String(wrappedKey[..<wheel.lowerBound].dropFirst())
+            }
+            if subKey.hasPrefix(alias) {
+                let metric = subKey.dropFirst(alias.count)
+                if ["pressure", "temp", "status", "warning", "alarm"].contains(where: { metric.hasPrefix($0) }) {
+                    return String(metric)
+                }
+            }
         }
-        if lower.hasPrefix("low_voltage.") && !lower.contains("voltage_v") && !lower.contains("soc") {
-            return true
-        }
-        return false
+        return nil
     }
 
     private static func findTireField(
         in lowerMap: [String: String],
         wheelAliases: [String],
-        metricHints: [String]
+        metricHints: [String],
+        excluding: [String]
     ) -> String? {
         let tireKeys = lowerMap.keys.filter { $0.hasPrefix("tires.") }.sorted()
         for key in tireKeys {
             let sub = String(key.dropFirst("tires.".count))
-            let matchesWheel = wheelAliases.contains { alias in
-                sub == alias
-                    || sub.hasPrefix(alias + ".")
-                    || sub.hasPrefix(alias + "_")
-                    || sub.contains("." + alias + ".")
-                    || sub.contains("_" + alias + "_")
-                    || sub.contains(alias)
-            }
-            guard matchesWheel else { continue }
-            if metricHints.contains(where: { sub.contains($0) }),
-               let val = lowerMap[key], isMeaningfulValue(subKey: sub, value: val) {
+            guard let metric = tireMetricKey(sub, wheelAliases: wheelAliases),
+                  !shouldHideTechnicalSubKey(namespace: "tires", subKey: metric),
+                  !excluding.contains(where: { metric.contains($0) }) else { continue }
+            if metricHints.contains(where: { metric.contains($0) }),
+               let val = lowerMap[key], isMeaningfulValue(subKey: metric, value: val) {
                 return val
             }
         }
         return nil
+    }
+
+    private static func resolveTireStatus(
+        in lowerMap: [String: String],
+        wheelAliases: [String]
+    ) -> String? {
+        let tireKeys = lowerMap.keys.filter { $0.hasPrefix("tires.") }.sorted()
+        var sawAnyWarningFlag = false
+        var activeWarnings: [String] = []
+        var explicitStatus: String?
+        let warningLabels = [
+            "fast_loss_warning": "快速漏气",
+            "pressure_warning": "胎压异常",
+            "temperature_warning": "胎温异常",
+            "sensor_battery_low": "传感器低电",
+            "system_warning": "系统预警",
+            "warning": "胎压预警",
+            "alarm": "胎压预警"
+        ]
+
+        for key in tireKeys {
+            let sub = String(key.dropFirst("tires.".count))
+            guard let metric = tireMetricKey(sub, wheelAliases: wheelAliases),
+                  let val = lowerMap[key], isMeaningfulValue(subKey: metric, value: val) else { continue }
+
+            if let warning = warningLabels[metric], isTruthyFlag(val) {
+                if !activeWarnings.contains(warning) { activeWarnings.append(warning) }
+            } else if warningLabels[metric] != nil, isFalsyFlag(val) {
+                sawAnyWarningFlag = true
+            } else if ["status", "state", "warning", "alarm"].contains(metric),
+                      !isFalsyFlag(val), !isTruthyFlag(val) {
+                explicitStatus = localizeEnumValue(val, subKey: "tire_status")
+            }
+        }
+
+        if !activeWarnings.isEmpty {
+            return activeWarnings.joined(separator: " / ")
+        }
+        if let explicitStatus {
+            return explicitStatus
+        }
+        return sawAnyWarningFlag ? "正常" : nil
     }
 
     // MARK: - Clean Numeric & Unit Formatting (Removes IEEE-754 Float Artifacts)
@@ -747,6 +883,17 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         let lowerVal = trimmed.lowercased()
         let lowerKey = subKey.lowercased()
 
+        if isTruthyFlag(lowerVal) || isFalsyFlag(lowerVal) {
+            let isOn = isTruthyFlag(lowerVal)
+            if lowerKey.hasSuffix("rain_detected") { return isOn ? "有雨" : "无雨" }
+            if lowerKey == "external_discharge.active" { return isOn ? "对外放电中" : "未开启" }
+            if lowerKey == "charging.active" { return isOn ? "充电中" : "未在充电" }
+            if lowerKey == "charging.complete" { return isOn ? "已完成" : "未完成" }
+            if lowerKey.hasSuffix(".parked") || lowerKey == "parked" { return isOn ? "已停驻" : "未停驻" }
+            if lowerKey.contains("warning") || lowerKey.contains("fault") || lowerKey.hasSuffix("_low") {
+                return isOn ? "告警 / 异常" : "正常"
+            }
+        }
         if lowerVal == "true" { return "开启 / 是" }
         if lowerVal == "false" { return "关闭 / 否" }
 
@@ -776,6 +923,9 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             if lowerKey.hasSuffix("_kohm") {
                 return formatCleanNumber(trimmed, maxDecimals: 0, unit: "kΩ")
             }
+            if lowerKey.hasSuffix("_mohm") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "mΩ")
+            }
             if lowerKey.hasSuffix("_ohm") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "Ω")
             }
@@ -790,6 +940,9 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             }
             if lowerKey.hasSuffix("_w") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "W")
+            }
+            if lowerKey.hasSuffix("_ah") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "Ah")
             }
             if lowerKey.hasSuffix("_mv") {
                 return formatCleanNumber(trimmed, maxDecimals: 0, unit: "mV")
@@ -829,8 +982,17 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             if lowerKey.hasSuffix("_nm") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "N·m")
             }
+            if lowerKey.hasSuffix("_mps2") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "m/s²")
+            }
+            if lowerKey.hasSuffix("_dps") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "°/s")
+            }
             if lowerKey.hasSuffix("_deg") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "°")
+            }
+            if lowerKey.hasSuffix("_days") {
+                return formatCleanNumber(trimmed, maxDecimals: 0, unit: "天")
             }
             if lowerKey.hasSuffix("_sec") || lowerKey.hasSuffix("_s") || lowerKey.hasSuffix("_seconds") {
                 return formatCleanNumber(trimmed, maxDecimals: 0, unit: "秒")
@@ -841,7 +1003,6 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             if lowerKey.hasSuffix("_h") || lowerKey.hasSuffix("_hr") || lowerKey.hasSuffix("_hours") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "小时")
             }
-
             // 2. Leaf-name fallback hints (never match parent namespace like `high_voltage.`)
             if leaf.contains("pressure") {
                 return formatTirePressure(trimmed)
@@ -993,10 +1154,11 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
 
         // 1. Exact full sub-key matches (highest precision, matches real Lynk & Co 900 vehicle_info schema)
         let exactFullLabels: [String: String] = [
-            // High-voltage battery (verified from real Lynk & Co 900 screenshot)
+            // High-voltage battery (verified from real Lynk & Co 900 schema v7)
             "high_voltage.cell_max_v": "高压电芯最高电压",
             "high_voltage.cell_min_v": "高压电芯最低电压",
             "high_voltage.cell_diff_mv": "高压电芯压差",
+            "high_voltage.cell_delta_mv": "高压电芯压差",
             "high_voltage.cell_delta_v": "高压电芯压差",
             "high_voltage.charge_limit_kw": "高压最大允许充电功率",
             "high_voltage.discharge_limit_kw": "高压最大允许放电功率",
@@ -1010,6 +1172,8 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "high_voltage.soh_pct": "高压电池健康度 (SOH)",
             "high_voltage.energy_condition_pct": "高压电池健康度",
             "high_voltage.insulation_kohm": "高压系统绝缘阻值",
+            "high_voltage.available_discharge_kwh": "可用放电电量",
+            "high_voltage.capacity_ah": "高压电池容量",
             "high_voltage.remaining_kwh": "高压电池剩余电量",
             "high_voltage.usable_kwh": "高压电池可用容量",
             "high_voltage.capacity_kwh": "高压电池标称容量",
@@ -1020,6 +1184,109 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "high_voltage.min_temp_c": "高压电芯最低温度",
             "high_voltage.ev_range_km": "纯电剩余续航",
             "high_voltage.range_km": "纯电剩余续航",
+            // Trip / Range / Fuel (verified from real Lynk & Co 900 schema v7)
+            "range.electric_km": "纯电续航",
+            "range.ev_km": "纯电续航",
+            "range.fuel_km": "燃油续航",
+            "range.combined_km": "综合续航",
+            "range.total_km": "综合续航",
+            "fuel.level_pct": "剩余油量（百分比）",
+            "fuel.level_l": "剩余油量（升）",
+            "fuel.remaining_pct": "剩余油量（百分比）",
+            "fuel.remaining_l": "剩余油量（升）",
+            "fuel.range_km": "燃油续航",
+            "fuel.average_consumption_l_per_100km": "平均油耗",
+            "fuel.instant_consumption_l_per_100km": "瞬时油耗",
+            "trip.total_odometer_km": "累计总里程",
+            "trip.electric_total_km": "纯电累计里程",
+            "trip.engine_total_km": "燃油累计里程",
+            "trip.distance_km": "本次行程里程",
+            "trip.driving_minutes": "本次驾驶时长",
+            // Climate (verified from real Lynk & Co 900 schema v7)
+            "front_c": "前排座舱温度",
+            "rear_c": "后排座舱温度",
+            // Suspension (verified from real Lynk & Co 900 schema v7)
+            "height_label": "当前悬架高度",
+            "target_height_label": "目标悬架高度",
+            "cdc_mode": "CDC 减振模式",
+            "front_left_offset_mm": "左前悬架高度偏移",
+            "front_right_offset_mm": "右前悬架高度偏移",
+            "rear_left_offset_mm": "左后悬架高度偏移",
+            "rear_right_offset_mm": "右后悬架高度偏移",
+            "front_level_mm": "前轴高度",
+            "rear_level_mm": "后轴高度",
+            "pitch_deg": "车身俯仰角",
+            // Driving / Motion / Steering (verified from real Lynk & Co 900 schema v7)
+            "stability.label": "车身稳定系统",
+            "motion.longitudinal_accel_mps2": "纵向加速度",
+            "motion.road_slope_pct": "道路坡度",
+            "motion.yaw_rate_dps": "横摆角速度",
+            "steering.wheel_angle_deg": "方向盘转角",
+            "steering.rear_angle_deg": "后轮转向角",
+            "wheel_speed.front_left_kmh": "左前轮速",
+            "wheel_speed.front_right_kmh": "右前轮速",
+            "wheel_speed.rear_left_kmh": "左后轮速",
+            "wheel_speed.rear_right_kmh": "右后轮速",
+            // Energy Usage / Cooling / HVAC (verified from real Lynk & Co 900 schema v7)
+            "hvac.total_power_w": "空调总功率",
+            "hvac.ptc_actual_power_w": "PTC 加热实际功率",
+            "hvac.compressor_request_limit_w": "空调压缩机限功",
+            "cooling.battery_pump_power_w": "电池冷却水泵功率",
+            "cooling.electric_drive_pump_power_w": "电驱冷却水泵功率",
+            "cooling.electric_fan_power_w": "散热电子扇功率",
+            "cooling.engine_coolant_pump_power_w": "发动机水泵功率",
+            "cooling.heater_loop_pump_power_w": "暖风回路水泵功率",
+            // Environment (verified from real Lynk & Co 900 schema v7)
+            "precipitation.rain_detected": "降雨检测",
+            "wiper.position_label": "雨刮位置",
+            // Owner Insights (verified from real Lynk & Co 900 schema v7)
+            "charging.session_energy_kwh": "最近充电量",
+            "charging.actual_power_kw": "实时充电功率",
+            "charging.station_power_kw": "充电桩功率",
+            "charging.charger_voltage_v": "充电机电压",
+            "charging.charger_current_a": "充电机电流",
+            "external_discharge.active": "对外放电状态",
+            "external_discharge.actual_power_kw": "对外放电实时功率",
+            "external_discharge.session_energy_kwh": "本次对外放电量",
+            "external_discharge.voltage_v": "对外放电电压",
+            "external_discharge.current_a": "对外放电电流",
+            "low_voltage_lifetime.service_days": "12V 电瓶服役天数",
+            "low_voltage_lifetime.internal_resistance_mohm": "12V 电瓶内阻",
+            "low_voltage_lifetime.charge_cycles": "12V 电瓶充电循环",
+            "low_voltage_lifetime.drive_discharge_cycles": "12V 行车放电循环",
+            "low_voltage_lifetime.convenience_discharge_cycles": "12V 驻车用电循环",
+            "low_voltage_lifetime.quiescent_discharge_cycles": "12V 静置放电循环",
+            "vehicle_health.coolant_low": "冷却液液位偏低",
+            "vehicle_health.washer_fluid_low": "玻璃水液位偏低",
+            "vehicle_health.fuel_leak_warning": "燃油泄漏预警",
+            "vehicle_health.hydraulic_leak_warning": "液压泄漏预警",
+            "vehicle_health.warning": "整车健康预警",
+            // Thermal (verified from real Lynk & Co 900 schema v7)
+            "engine.oil_level_pct": "发动机机油液位",
+            "engine.rpm": "发动机转速",
+            "coolant.high_voltage_battery_c": "高压电池冷却液温度",
+            "coolant.motor_system_c": "电驱系统冷却液温度",
+            "coolant.onboard_charger_c": "车载充电机冷却液温度",
+            "transmission.oil_temp_c": "变速箱油温",
+            // Powertrain (verified from real Lynk & Co 900 schema v7)
+            "dc_power.battery_kw": "高压电池直流功率",
+            "dc_power.wheel_kw": "轮驱通道直流功率",
+            "dc_power.channel_one_kw": "动力通道一直流功率",
+            "dc_power.channel_two_kw": "动力通道二直流功率",
+            "drive_motor.motor_temp_c": "主驱电机温度",
+            "drive_motor.inverter_temp_c": "主驱逆变器温度",
+            "drive_motor.actual_torque_nm": "主驱电机实际扭矩",
+            "drive_motor.rpm": "主驱电机转速",
+            "drive_motor.estimated_mechanical_kw": "主驱估算机械功率",
+            "drive_motor.max_drive_power_kw": "主驱最大驱动功率",
+            "drive_motor.max_regen_power_kw": "主驱最大回收功率",
+            "isg_motor.motor_temp_c": "ISG / 辅驱电机温度",
+            "isg_motor.inverter_temp_c": "ISG / 辅驱逆变器温度",
+            "isg_motor.actual_torque_nm": "ISG / 辅驱实际扭矩",
+            "isg_motor.rpm": "ISG / 辅驱转速",
+            "isg_motor.estimated_mechanical_kw": "ISG / 辅驱估算功率",
+            "isg_motor.max_drive_power_kw": "ISG / 辅驱最大驱动功率",
+            "isg_motor.max_regen_power_kw": "ISG / 辅驱最大回收功率",
             // Low-voltage 12V battery
             "low_voltage.voltage_v": "低压 12V 蓄电池电压",
             "low_voltage.soc_pct": "低压 12V 蓄电池电量",
