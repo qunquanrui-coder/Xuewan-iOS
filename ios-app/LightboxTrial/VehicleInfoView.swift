@@ -4,11 +4,38 @@ struct VehicleInfoView: View {
     @ObservedObject var store: AppSessionStore
     @ObservedObject var control: VehicleControlClient
 
+    @State private var searchText = ""
+    @State private var autoRefreshEnabled = false
+
     private static let timeFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
         return df
     }()
+
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.locale = Locale(identifier: "zh_Hans_CN")
+        f.unitsStyle = .short
+        return f
+    }()
+
+    private var filteredSections: [VehicleTelemetrySection] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return control.vehicleTelemetry.sections }
+        return control.vehicleTelemetry.sections.compactMap { section in
+            if section.title.localizedCaseInsensitiveContains(q) {
+                return section
+            }
+            let matched = section.metrics.filter {
+                $0.label.localizedCaseInsensitiveContains(q)
+                    || $0.value.localizedCaseInsensitiveContains(q)
+                    || $0.rawKey.localizedCaseInsensitiveContains(q)
+            }
+            guard !matched.isEmpty else { return nil }
+            return VehicleTelemetrySection(id: section.id, title: section.title, systemImage: section.systemImage, metrics: matched)
+        }
+    }
 
     var body: some View {
         List {
@@ -16,13 +43,15 @@ struct VehicleInfoView: View {
                 statusHeaderSection(vehicle: vehicle)
 
                 if !control.vehicleTelemetry.isEmpty {
-                    heroHighlightsSection(snapshot: control.vehicleTelemetry)
+                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        heroHighlightsSection(snapshot: control.vehicleTelemetry)
 
-                    if control.vehicleTelemetry.tires.contains(where: \.hasData) {
-                        tirePressureSection(tires: control.vehicleTelemetry.tires)
+                        if control.vehicleTelemetry.tires.contains(where: \.hasData) {
+                            tirePressureSection(tires: control.vehicleTelemetry.tires)
+                        }
                     }
 
-                    ForEach(control.vehicleTelemetry.sections) { section in
+                    ForEach(filteredSections) { section in
                         Section {
                             ForEach(section.metrics) { metric in
                                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -65,11 +94,28 @@ struct VehicleInfoView: View {
             }
         }
         .navigationTitle("车辆信息")
+        .searchable(text: $searchText, prompt: "搜索指标，如 电压、电量、胎压、里程")
         .onAppear {
-            if store.boundVehicle != nil && control.phase == .idle && control.vehicleTelemetry.isEmpty {
-                store.connectVehicleControl()
-            } else if control.phase.isReady && control.vehicleTelemetry.isEmpty {
-                control.requestVehicleInfoStatus()
+            if let vehicle = store.boundVehicle {
+                control.loadCachedTelemetry(for: vehicle.bindingId)
+                if control.phase == .idle {
+                    store.connectVehicleControl()
+                } else if control.phase.isReady && (control.vehicleTelemetry.isEmpty || control.isShowingCachedTelemetry) {
+                    control.requestVehicleInfoStatus()
+                }
+            }
+        }
+        .task(id: autoRefreshEnabled) {
+            guard autoRefreshEnabled else { return }
+            while !Task.isCancelled && autoRefreshEnabled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, autoRefreshEnabled else { break }
+                if let vehicle = store.boundVehicle,
+                   control.phase.isReady,
+                   control.connectedBindingId == vehicle.bindingId,
+                   control.pendingCommandLabel == nil {
+                    control.requestVehicleInfoStatus()
+                }
             }
         }
     }
@@ -89,9 +135,19 @@ struct VehicleInfoView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if let updated = control.lastVehicleInfoUpdatedAt {
-                        Text("最近同步：\(Self.timeFormatter.string(from: updated))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.teal)
+                        HStack(spacing: 6) {
+                            Text("最近同步：\(Self.timeFormatter.string(from: updated))（\(Self.relativeFormatter.localizedString(for: updated, relativeTo: Date()))）")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(control.isShowingCachedTelemetry ? .orange : .teal)
+                            if control.isShowingCachedTelemetry {
+                                Text("离线缓存")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.orange.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(.orange)
+                            }
+                        }
                     }
                 }
                 Spacer()
@@ -136,6 +192,9 @@ struct VehicleInfoView: View {
                     .buttonStyle(.bordered)
                 }
             }
+
+            Toggle("页面打开时每 15 秒自动刷新车况", isOn: $autoRefreshEnabled)
+                .font(.caption)
         } header: {
             Text("实时车辆遥测（vehicle_info）")
         } footer: {
@@ -178,37 +237,98 @@ struct VehicleInfoView: View {
         }
     }
 
-    // MARK: - Four-Wheel Tire Pressure Grid
+    // MARK: - Four-Wheel Visual Car Diagram
 
     private func tirePressureSection(tires: [VehicleTireReading]) -> some View {
-        Section("四轮胎压与胎温") {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(tires) { tire in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(tire.positionTitle)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(tire.pressure ?? "--")
-                            .font(.subheadline.monospacedDigit().weight(.bold))
-                            .foregroundStyle(isTireAbnormal(tire.status) ? Color.red : Color.primary)
-                        if let temp = tire.temperature {
-                            Text("胎温 \(temp)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        if let status = tire.status {
-                            Text(status)
-                                .font(.caption2)
-                                .foregroundStyle(isTireAbnormal(status) ? Color.red : Color.teal)
-                        }
+        let fl = tires.first(where: { $0.id == "front_left" }) ?? tires.first
+        let fr = tires.first(where: { $0.id == "front_right" }) ?? (tires.count > 1 ? tires[1] : nil)
+        let rl = tires.first(where: { $0.id == "rear_left" }) ?? (tires.count > 2 ? tires[2] : nil)
+        let rr = tires.first(where: { $0.id == "rear_right" }) ?? (tires.count > 3 ? tires[3] : nil)
+
+        return Section("四轮胎压与胎温图示") {
+            VStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(spacing: 14) {
+                        if let fl { tireCalloutCard(fl, align: .leading) }
+                        if let rl { tireCalloutCard(rl, align: .leading) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                    .frame(maxWidth: .infinity)
+
+                    // Top-down Lynk & Co 900 silhouette
+                    VStack(spacing: 4) {
+                        Text("↑ 车头")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.teal.opacity(0.22), Color.blue.opacity(0.14)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                        .stroke(Color.teal.opacity(0.55), lineWidth: 1.5)
+                                )
+                            VStack(spacing: 10) {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(Color.primary.opacity(0.14))
+                                    .frame(width: 44, height: 22)
+                                Text("900")
+                                    .font(.caption2.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(.teal)
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.primary.opacity(0.12))
+                                    .frame(width: 40, height: 14)
+                            }
+                        }
+                        .frame(width: 68, height: 132)
+                        Text("车尾")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(spacing: 14) {
+                        if let fr { tireCalloutCard(fr, align: .trailing) }
+                        if let rr { tireCalloutCard(rr, align: .trailing) }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         }
+    }
+
+    private func tireCalloutCard(_ tire: VehicleTireReading, align: HorizontalAlignment) -> some View {
+        let abnormal = isTireAbnormal(tire.status)
+        return VStack(alignment: align, spacing: 3) {
+            Text(tire.positionTitle)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(tire.pressure ?? "--")
+                .font(.caption.monospacedDigit().weight(.bold))
+                .foregroundStyle(abnormal ? Color.red : Color.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if let temp = tire.temperature {
+                Text("胎温 \(temp)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if let status = tire.status {
+                Text(status)
+                    .font(.caption2)
+                    .foregroundStyle(abnormal ? Color.red : Color.teal)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
+        .padding(8)
+        .background(
+            (abnormal ? Color.red.opacity(0.10) : Color(.tertiarySystemGroupedBackground)),
+            in: RoundedRectangle(cornerRadius: 10)
+        )
     }
 
     // MARK: - Helpers

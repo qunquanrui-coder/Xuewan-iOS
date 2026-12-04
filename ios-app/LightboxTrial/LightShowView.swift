@@ -7,8 +7,10 @@ struct LightShowView: View {
     @State private var searchText = ""
     @State private var typeFilter = "全部"
     @State private var confirmPlayItem: LightLibraryItem?
+    @State private var confirmBuiltin: BuiltinLightPreset?
+    @State private var confirmFindCar = false
 
-    private let typeOptions = ["全部", "动态", "静态", "实时", "氛围"]
+    private let typeOptions = ["全部", "动态", "静态", "实时", "爆闪"]
 
     private var filteredItems: [LightLibraryItem] {
         control.lightLibrary.filter { item in
@@ -97,7 +99,7 @@ struct LightShowView: View {
 
                             if control.capabilities.supports(capability: "find_car", action: "announce") {
                                 Button {
-                                    control.announceFindCar()
+                                    confirmFindCar = true
                                 } label: {
                                     Label("寻车播报", systemImage: "speaker.wave.2")
                                         .font(.caption)
@@ -157,6 +159,13 @@ struct LightShowView: View {
                                                 .font(.caption)
                                         }
                                         .buttonStyle(.bordered)
+                                        Button {
+                                            control.setGazeScene(enabled: false)
+                                        } label: {
+                                            Label("关闭凝视", systemImage: "eye.slash")
+                                                .font(.caption)
+                                        }
+                                        .buttonStyle(.bordered)
                                     }
                                     if control.capabilities.supports(capability: "lights.scene", action: "clear") {
                                         Button {
@@ -208,6 +217,34 @@ struct LightShowView: View {
                                 .disabled(control.pendingCommandLabel != nil)
                             }
                         }
+                    }
+                }
+
+                if control.phase.isReady,
+                   control.connectedBindingId == vehicle.bindingId,
+                   !control.builtinLights.isEmpty,
+                   control.capabilities.supports(capability: "lights", action: "apply_builtin") {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(control.builtinLights) { preset in
+                                    Button {
+                                        confirmBuiltin = preset
+                                    } label: {
+                                        Label(preset.label, systemImage: "lightbulb.led")
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(.indigo)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .disabled(control.pendingCommandLabel != nil)
+                    } header: {
+                        Text("车机内置灯效（\(control.builtinLights.count)）")
+                    } footer: {
+                        Text("内置灯效由车机 LIGHTBOX MAX 声明，切换前会自动附带车辆配置版本，避免覆盖车机上的最新设置。")
                     }
                 }
 
@@ -269,18 +306,25 @@ struct LightShowView: View {
                 }
 
                 if !control.vehicleState.isEmpty {
-                    Section("车机实时状态快照") {
-                        ForEach(control.vehicleState.keys.sorted().prefix(16), id: \.self) { key in
+                    Section {
+                        ForEach(snapshotKeys, id: \.self) { key in
+                            let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
+                            let namespace = parts.count == 2 ? parts[0] : ""
+                            let subKey = parts.count == 2 ? parts[1] : key
                             HStack {
-                                Text(key)
-                                    .font(.caption.monospaced())
+                                Text(VehicleTelemetrySnapshot.friendlyMetricLabel(namespace: namespace, subKey: subKey))
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Text(control.vehicleState[key] ?? "")
-                                    .font(.caption.monospaced())
+                                Text(VehicleTelemetrySnapshot.friendlyMetricValue(subKey: subKey, value: control.vehicleState[key] ?? ""))
+                                    .font(.caption.monospacedDigit())
                                     .lineLimit(1)
                             }
                         }
+                    } header: {
+                        Text("车机灯语与场景状态")
+                    } footer: {
+                        Text("完整的电池、胎压、里程等数据请查看「车辆信息」。")
                     }
                 }
             } else {
@@ -317,6 +361,49 @@ struct LightShowView: View {
         } message: {
             Text("请确保车辆已停稳并挂 P 挡，播放前车机会自动复核授权与安全条件。")
         }
+        .confirmationDialog(
+            "确认切换车机内置灯效？",
+            isPresented: Binding(
+                get: { confirmBuiltin != nil },
+                set: { if !$0 { confirmBuiltin = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let preset = confirmBuiltin {
+                Button("应用「\(preset.label)」") {
+                    control.applyBuiltinLight(key: preset.key, label: preset.label)
+                    confirmBuiltin = nil
+                }
+            }
+            Button("取消", role: .cancel) { confirmBuiltin = nil }
+        }
+        .confirmationDialog("确认寻车播报？", isPresented: $confirmFindCar, titleVisibility: .visible) {
+            Button("确认播报") { control.announceFindCar() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("车机将通过车外扬声器播报提示音，请注意周围环境与公共场所规定。")
+        }
+        .onAppear {
+            if let vehicle = store.boundVehicle,
+               control.phase == .idle,
+               control.connectedBindingId != vehicle.bindingId {
+                store.connectVehicleControl()
+            }
+        }
+    }
+
+    /// Light/scene/wallpaper/dashcam state only; telemetry namespaces live in VehicleInfoView.
+    private var snapshotKeys: [String] {
+        let telemetryPrefixes = ["battery.", "tires.", "tire.", "tyre.", "odometer.", "trip.", "energy.", "climate.", "body.", "drive.", "charging.", "doors.", "windows.", "vehicle_info."]
+        return control.vehicleState.keys
+            .filter { key in !telemetryPrefixes.contains(where: { key.hasPrefix($0) }) }
+            .filter { key in
+                let leaf = key.split(separator: ".").last.map(String.init)?.lowercased() ?? key
+                return !["available", "supported", "revision", "configrevision", "config_revision", "t"].contains(leaf)
+            }
+            .sorted()
+            .prefix(24)
+            .map { $0 }
     }
 
     private var isErrorPhase: Bool {

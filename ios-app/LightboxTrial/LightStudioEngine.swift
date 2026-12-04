@@ -57,14 +57,53 @@ struct LightStudioColorPreset: Identifiable, Equatable {
     ]
 }
 
+enum LightStudioRearLayout: String, CaseIterable, Identifiable {
+    case sameBothSides = "same_both"
+    case mirrored = "mirrored"
+    case fullStrip = "full"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sameBothSides: return "左右相同"
+        case .mirrored: return "左右镜像"
+        case .fullStrip: return "整条贯通"
+        }
+    }
+}
+
+struct LightStudioTemplate: Identifiable {
+    let id: String
+    let title: String
+    let workName: String
+    let frontText: String
+    let frontColor: String
+    let rearText: String
+    let rearColor: String
+    let motion: LightStudioMotion
+    let kind: LightStudioWorkKind
+
+    static let presets: [LightStudioTemplate] = [
+        .init(id: "welcome", title: "欢迎回家", workName: "欢迎回家", frontText: "WELCOME HOME", frontColor: "cyan", rearText: "900", rearColor: "red", motion: .pulse, kind: .dynamicVideo),
+        .init(id: "thanks", title: "谢谢让行", workName: "谢谢让行", frontText: "谢谢让行", frontColor: "amber", rearText: "感谢礼让", rearColor: "amber", motion: .still, kind: .staticImage),
+        .init(id: "novice", title: "新手上路", workName: "新手多关照", frontText: "LYNK & CO 900", frontColor: "cyan", rearText: "新手多关照", rearColor: "amber", motion: .scrollLeft, kind: .dynamicVideo),
+        .init(id: "baby", title: "宝宝在车内", workName: "宝宝在车内", frontText: "BABY IN CAR", frontColor: "green", rearText: "宝宝在车内", rearColor: "green", motion: .pulse, kind: .dynamicVideo),
+        .init(id: "parking", title: "临时停车", workName: "临时停靠", frontText: "临时停靠 · 马上回来", frontColor: "white", rearText: "马上挪车", rearColor: "red", motion: .scrollLeft, kind: .dynamicVideo)
+    ]
+}
+
 struct LightStudioSideConfig {
     var mode: LightStudioSideMode = .text
     var text: String = "LYNK & CO 900"
     var colorPresetId: String = "cyan"
     var motion: LightStudioMotion = .still
+    var rearLayout: LightStudioRearLayout = .sameBothSides
     var image: UIImage? = nil
     var imageRevision: Int = 0
     var imageScale: CGFloat = 1.0
+    var panX: CGFloat = 0.0
+    var panY: CGFloat = 0.0
     var videoURL: URL? = nil
     var videoDuration: Double = 0
     var videoStartTime: Double = 0
@@ -79,8 +118,53 @@ struct LightStudioSideConfig {
 
     var draftSignature: String {
         let scaleMilli = Int((imageScale * 1000).rounded())
+        let pxMilli = Int((panX * 1000).rounded())
+        let pyMilli = Int((panY * 1000).rounded())
         let startDeci = Int((videoStartTime * 10).rounded())
-        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(imageRevision)|\(scaleMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
+        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(rearLayout.rawValue)|\(imageRevision)|\(scaleMilli):\(pxMilli):\(pyMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
+    }
+}
+
+@MainActor
+final class LightStudioDraftStore: ObservableObject {
+    @Published var workName = "星河领克"
+    @Published var workKind: LightStudioWorkKind = .staticImage
+    @Published var duration: Double = 5.0
+    @Published var editingSide = 0
+    @Published var frontConfig = LightStudioSideConfig(mode: .text, text: "LYNK & CO 900", colorPresetId: "cyan", motion: .still, rearLayout: .fullStrip)
+    @Published var rearConfig = LightStudioSideConfig(mode: .text, text: "LIGHTBOX", colorPresetId: "red", motion: .still, rearLayout: .sameBothSides)
+    @Published var readyPackage: ReadyLightStudioPackage?
+    @Published var exportStatus: String?
+    @Published var exportIsError = false
+
+    var currentDraftSignature: String {
+        let trimmed = workName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let durKey = workKind == .staticImage ? "static" : String(format: "%.1f", duration)
+        return "\(trimmed)|\(workKind.rawValue)|\(durKey)|F:\(frontConfig.draftSignature)|R:\(rearConfig.draftSignature)"
+    }
+
+    var activeReadyPackage: ReadyLightStudioPackage? {
+        guard let pkg = readyPackage, pkg.draftSignature == currentDraftSignature else {
+            return nil
+        }
+        return pkg
+    }
+
+    func applyTemplate(_ tpl: LightStudioTemplate) {
+        workName = tpl.workName
+        workKind = tpl.kind
+        frontConfig.mode = .text
+        frontConfig.text = tpl.frontText
+        frontConfig.colorPresetId = tpl.frontColor
+        frontConfig.motion = tpl.motion
+        rearConfig.mode = .text
+        rearConfig.text = tpl.rearText
+        rearConfig.colorPresetId = tpl.rearColor
+        rearConfig.motion = tpl.motion
+        rearConfig.rearLayout = .sameBothSides
+        readyPackage = nil
+        exportIsError = false
+        exportStatus = "已套用「\(tpl.title)」模板，可直接调整文字颜色后生成灯语包。"
     }
 }
 
@@ -91,6 +175,7 @@ struct ReadyLightStudioPackage {
     let workName: String
     let duration: Double
     let draftSignature: String
+    let localShareURL: URL?
 }
 
 enum LightStudioExportError: LocalizedError {
@@ -160,6 +245,55 @@ enum LightStudioRenderer {
         width: Int,
         height: Int,
         progress: Double,
+        isRearDualStrip: Bool = false,
+        videoFrameOverride: UIImage? = nil,
+        forceBlackVideoFrame: Bool = false
+    ) -> UIImage {
+        if isRearDualStrip && width == LightStudioCanvasSpec.rearWidth && config.rearLayout != .fullStrip && config.mode != .off {
+            let halfW = width / 2
+            let leftHalf = renderSingleCanvas(
+                config: config,
+                width: halfW,
+                height: height,
+                progress: progress,
+                videoFrameOverride: videoFrameOverride,
+                forceBlackVideoFrame: forceBlackVideoFrame
+            )
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            format.opaque = true
+            let fullSize = CGSize(width: width, height: height)
+            return UIGraphicsImageRenderer(size: fullSize, format: format).image { ctx in
+                let cg = ctx.cgContext
+                cg.setFillColor(UIColor.black.cgColor)
+                cg.fill(CGRect(origin: .zero, size: fullSize))
+                leftHalf.draw(in: CGRect(x: 0, y: 0, width: halfW, height: height))
+                if config.rearLayout == .mirrored {
+                    cg.saveGState()
+                    cg.translateBy(x: CGFloat(width), y: 0)
+                    cg.scaleBy(x: -1, y: 1)
+                    leftHalf.draw(in: CGRect(x: 0, y: 0, width: halfW, height: height))
+                    cg.restoreGState()
+                } else {
+                    leftHalf.draw(in: CGRect(x: halfW, y: 0, width: halfW, height: height))
+                }
+            }
+        }
+        return renderSingleCanvas(
+            config: config,
+            width: width,
+            height: height,
+            progress: progress,
+            videoFrameOverride: videoFrameOverride,
+            forceBlackVideoFrame: forceBlackVideoFrame
+        )
+    }
+
+    private static func renderSingleCanvas(
+        config: LightStudioSideConfig,
+        width: Int,
+        height: Int,
+        progress: Double,
         videoFrameOverride: UIImage? = nil,
         forceBlackVideoFrame: Bool = false
     ) -> UIImage {
@@ -191,11 +325,11 @@ enum LightStudioRenderer {
                 let fitScale = max(size.width / imgSize.width, size.height / imgSize.height) * max(0.5, min(2.5, config.imageScale))
                 let drawW = imgSize.width * fitScale
                 let drawH = imgSize.height * fitScale
-                var offsetX = (size.width - drawW) / 2.0
+                var offsetX = (size.width - drawW) / 2.0 + config.panX * size.width * 0.5
                 if config.mode == .image && config.motion == .scrollLeft {
                     offsetX -= CGFloat(progress) * size.width * 0.4
                 }
-                let offsetY = (size.height - drawH) / 2.0
+                let offsetY = (size.height - drawH) / 2.0 + config.panY * size.height * 0.5
                 let alpha: CGFloat = (config.mode == .image && config.motion == .pulse)
                     ? CGFloat(0.45 + 0.55 * (0.5 + 0.5 * sin(progress * .pi * 2.0)))
                     : 1.0
@@ -275,11 +409,33 @@ enum LightStudioRenderer {
 
         if kind == .staticImage {
             onProgress(0.25, "正在渲染前灯静态像素（\(LightStudioCanvasSpec.frontWidth)×\(LightStudioCanvasSpec.frontHeight)）…")
-            let fImg = renderFrame(config: front, width: LightStudioCanvasSpec.frontWidth, height: LightStudioCanvasSpec.frontHeight, progress: 0)
+            let frontStaticFrame = (front.mode == .video)
+                ? (front.videoURL.flatMap { extractVideoFrame(url: $0, at: front.videoStartTime) } ?? front.videoPreviewFrame)
+                : nil
+            let fImg = renderFrame(
+                config: front,
+                width: LightStudioCanvasSpec.frontWidth,
+                height: LightStudioCanvasSpec.frontHeight,
+                progress: 0,
+                isRearDualStrip: false,
+                videoFrameOverride: frontStaticFrame,
+                forceBlackVideoFrame: false
+            )
             guard let fPng = fImg.pngData() else { throw LightStudioExportError.renderFailed }
 
             onProgress(0.60, "正在渲染后灯静态像素（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)）…")
-            let rImg = renderFrame(config: rear, width: LightStudioCanvasSpec.rearWidth, height: LightStudioCanvasSpec.rearHeight, progress: 0)
+            let rearStaticFrame = (rear.mode == .video)
+                ? (rear.videoURL.flatMap { extractVideoFrame(url: $0, at: rear.videoStartTime) } ?? rear.videoPreviewFrame)
+                : nil
+            let rImg = renderFrame(
+                config: rear,
+                width: LightStudioCanvasSpec.rearWidth,
+                height: LightStudioCanvasSpec.rearHeight,
+                progress: 0,
+                isRearDualStrip: true,
+                videoFrameOverride: rearStaticFrame,
+                forceBlackVideoFrame: false
+            )
             guard let rPng = rImg.pngData() else { throw LightStudioExportError.renderFailed }
 
             frontData = fPng
@@ -409,45 +565,49 @@ enum LightStudioRenderer {
             while !input.isReadyForMoreMediaData {
                 try await Task.sleep(nanoseconds: 5_000_000)
             }
+            let isRearCanvas = (pixelWidth == LightStudioCanvasSpec.rearWidth)
             let progress = Double(frameIdx) / Double(max(1, totalFrames - 1))
-            var sampledVideoFrame: UIImage?
-            var forceBlackVideo = false
-            if let videoGenerator {
-                let elapsed = Double(frameIdx) / Double(fps)
-                if let sampleTimeSec = LightStudioVideoTimeline.sampleTime(
-                    start: config.videoStartTime,
-                    elapsed: elapsed,
-                    sourceDuration: config.videoDuration,
-                    endBehavior: config.videoEndBehavior
-                ) {
-                    let cmTime = CMTime(seconds: max(0, sampleTimeSec), preferredTimescale: 600)
-                    if let cg = try? videoGenerator.copyCGImage(at: cmTime, actualTime: nil) {
-                        sampledVideoFrame = UIImage(cgImage: cg)
-                    }
-                } else {
-                    forceBlackVideo = true
-                }
-            }
-            let img = renderFrame(
-                config: config,
-                width: pixelWidth,
-                height: pixelHeight,
-                progress: progress,
-                videoFrameOverride: sampledVideoFrame,
-                forceBlackVideoFrame: forceBlackVideo
-            )
-            guard let pixelBuffer = makeLetterboxedPixelBuffer(
-                from: img,
-                videoWidth: videoWidth,
-                videoHeight: videoHeight,
-                activeBandHeight: activeBandHeight,
-                pool: adaptor.pixelBufferPool
-            ) else {
-                throw LightStudioExportError.renderFailed
-            }
             let pts = CMTime(value: CMTimeValue(frameIdx), timescale: fps)
-            if !adaptor.append(pixelBuffer, withPresentationTime: pts) {
-                throw LightStudioExportError.videoWriterFailed(writer.error?.localizedDescription ?? "写入帧失败")
+            try autoreleasepool {
+                var sampledVideoFrame: UIImage?
+                var forceBlackVideo = false
+                if let videoGenerator {
+                    let elapsed = Double(frameIdx) / Double(fps)
+                    if let sampleTimeSec = LightStudioVideoTimeline.sampleTime(
+                        start: config.videoStartTime,
+                        elapsed: elapsed,
+                        sourceDuration: config.videoDuration,
+                        endBehavior: config.videoEndBehavior
+                    ) {
+                        let cmTime = CMTime(seconds: max(0, sampleTimeSec), preferredTimescale: 600)
+                        if let cg = try? videoGenerator.copyCGImage(at: cmTime, actualTime: nil) {
+                            sampledVideoFrame = UIImage(cgImage: cg)
+                        }
+                    } else {
+                        forceBlackVideo = true
+                    }
+                }
+                let img = renderFrame(
+                    config: config,
+                    width: pixelWidth,
+                    height: pixelHeight,
+                    progress: progress,
+                    isRearDualStrip: isRearCanvas,
+                    videoFrameOverride: sampledVideoFrame,
+                    forceBlackVideoFrame: forceBlackVideo
+                )
+                guard let pixelBuffer = makeLetterboxedPixelBuffer(
+                    from: img,
+                    videoWidth: videoWidth,
+                    videoHeight: videoHeight,
+                    activeBandHeight: activeBandHeight,
+                    pool: adaptor.pixelBufferPool
+                ) else {
+                    throw LightStudioExportError.renderFailed
+                }
+                if !adaptor.append(pixelBuffer, withPresentationTime: pts) {
+                    throw LightStudioExportError.videoWriterFailed(writer.error?.localizedDescription ?? "写入帧失败")
+                }
             }
             if frameIdx % 10 == 0 || frameIdx == totalFrames - 1 {
                 onProgress(Double(frameIdx + 1) / Double(totalFrames))

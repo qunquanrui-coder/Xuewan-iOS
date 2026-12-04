@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - "repo/**"
   workflow_dispatch:
 
 permissions:
@@ -52,6 +54,14 @@ jobs:
           app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/LightboxTrial.app"
           /usr/bin/plutil -lint "$app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$app/Info.plist")" = 16.0
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            expected_ver="${GITHUB_REF_NAME#v}"
+            actual_ver="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")"
+            test "$actual_ver" = "$expected_ver" || {
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match CFBundleShortVersionString=${actual_ver}"
+              exit 1
+            }
+          fi
           xcrun lipo -verify_arch arm64 "$app/LightboxTrial"
           xcrun vtool -show-build "$app/LightboxTrial"
           if [ -d "$app/Frameworks/WebRTC.framework" ]; then

@@ -7,7 +7,11 @@ enum ProbeClient {
         guard let address = IPv4Address(endpoint.host), let port = NWEndpoint.Port(rawValue: endpoint.port) else {
             throw ProbeError.invalidEndpoint
         }
-        let exchange = Exchange(connection: NWConnection(host: .ipv4(address), port: port, using: .tcp))
+        let params = NWParameters.tcp
+        if !endpoint.host.hasPrefix("127.") {
+            params.prohibitedInterfaceTypes = [.cellular]
+        }
+        let exchange = Exchange(connection: NWConnection(host: .ipv4(address), port: port, using: params))
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { exchange.start($0) }
         } onCancel: {

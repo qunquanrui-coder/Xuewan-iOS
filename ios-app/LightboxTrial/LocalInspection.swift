@@ -42,10 +42,17 @@ enum LocalInspection {
         var sha = SHA256()
         sha.update(data: header)
         var size = Int64(header.count)
-        while let block = try file.read(upToCount: 256 * 1024), !block.isEmpty {
+        while true {
             try Task.checkCancellation()
-            sha.update(data: block)
-            size += Int64(block.count)
+            let done: Bool = try autoreleasepool {
+                guard let block = try file.read(upToCount: 256 * 1024), !block.isEmpty else {
+                    return true
+                }
+                sha.update(data: block)
+                size += Int64(block.count)
+                return false
+            }
+            if done { break }
         }
         let digest = sha.finalize().map { String(format: "%02x", $0) }.joined()
         return APKFingerprint(name: url.lastPathComponent, size: size, sha256: digest)
@@ -93,11 +100,18 @@ enum LocalInspection {
         sha.update(data: header)
         var size = Int64(header.count)
 
-        while let block = try reader.read(upToCount: 256 * 1024), !block.isEmpty {
+        while true {
             try Task.checkCancellation()
-            try writer.write(contentsOf: block)
-            sha.update(data: block)
-            size += Int64(block.count)
+            let done: Bool = try autoreleasepool {
+                guard let block = try reader.read(upToCount: 256 * 1024), !block.isEmpty else {
+                    return true
+                }
+                try writer.write(contentsOf: block)
+                sha.update(data: block)
+                size += Int64(block.count)
+                return false
+            }
+            if done { break }
         }
         let digest = sha.finalize().map { String(format: "%02x", $0) }.joined()
         return ImportedAPK(

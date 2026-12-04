@@ -29,7 +29,9 @@ final class RemoteViewClient: ObservableObject {
 
     @Published var phase: Phase = .idle
     @Published var statusDetail: String = "点击开始远程查看，通过安全 WebRTC 通道查看车辆实时画面。"
-    @Published var selectedQuality: Int = 0 // 0=流畅, 1=标清, 2=高清
+    @Published var selectedQuality: Int = min(2, max(0, UserDefaults.standard.integer(forKey: "remote_quality"))) { // 0=流畅, 1=高清, 2=超清
+        didSet { UserDefaults.standard.set(selectedQuality, forKey: "remote_quality") }
+    }
     @Published var cameras: [RemoteCameraInfo] = []
     @Published var activeCameraId: String?
     @Published var iceServerCount: Int = 0
@@ -63,6 +65,7 @@ final class RemoteViewClient: ObservableObject {
     private var receiveTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var talkTimerTask: Task<Void, Never>?
+    private var keepaliveTask: Task<Void, Never>?
     private var sessionId: String = ""
     private var activeBindingId: String?
     private var activeAttemptId: UUID?
@@ -114,6 +117,8 @@ final class RemoteViewClient: ObservableObject {
         activeAttemptId = nil
         connectTask?.cancel()
         connectTask = nil
+        keepaliveTask?.cancel()
+        keepaliveTask = nil
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: reason) {
             ws.send(.string(bye)) { _ in }
@@ -129,18 +134,39 @@ final class RemoteViewClient: ObservableObject {
         activeBindingId = nil
         authSent = false
 
-        #if canImport(WebRTC)
-        rtcBridge?.close()
-        rtcBridge = nil
-        remoteVideoTrack = nil
-        #endif
-
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        releaseMediaAndAudio()
 
         if case .idle = phase { return }
         phase = .idle
         iceStateSummary = "已断开"
         statusDetail = "已释放车辆摄像头和喊话通道。"
+    }
+
+    var isActive: Bool {
+        switch phase {
+        case .idle, .error: return false
+        default: return true
+        }
+    }
+
+    /// Closes the WebRTC peer and hands the audio route back to music apps / car Bluetooth (A2DP).
+    private func releaseMediaAndAudio() {
+        talkTimerTask?.cancel()
+        talkTimerTask = nil
+        isTalking = false
+        #if canImport(WebRTC)
+        rtcBridge?.close()
+        rtcBridge = nil
+        remoteVideoTrack = nil
+        #endif
+        let session = AVAudioSession.sharedInstance()
+        if (try? session.setActive(false, options: .notifyOthersOnDeactivation)) == nil {
+            // WebRTC tears VoiceProcessingIO down asynchronously; retry once it has released the unit.
+            Task {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
     }
 
     func switchCamera(_ camera: RemoteCameraInfo) {
@@ -219,6 +245,12 @@ final class RemoteViewClient: ObservableObject {
             if let detail {
                 logHandler?("远程喊话状态：\(detail)", false)
             }
+            // Leave voice-chat (HFP) mode so car / headphone audio returns to high-quality A2DP playback.
+            try? AVAudioSession.sharedInstance().setCategory(
+                .playAndRecord,
+                mode: .default,
+                options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers]
+            )
         }
     }
 
@@ -276,6 +308,14 @@ final class RemoteViewClient: ObservableObject {
         receiveTask = Task { [weak self] in
             await self?.receiveLoop(task: task, attemptId: attemptId, onLog: onLog)
         }
+        keepaliveTask?.cancel()
+        keepaliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard !Task.isCancelled, let self, self.activeAttemptId == attemptId, let ws = self.webSocketTask else { return }
+                ws.sendPing { _ in }
+            }
+        }
     }
 
     private func receiveLoop(task: URLSessionWebSocketTask, attemptId: UUID, onLog: ((String, Bool) -> Void)?) async {
@@ -296,6 +336,9 @@ final class RemoteViewClient: ObservableObject {
             } catch {
                 if !Task.isCancelled, activeAttemptId == attemptId, activeBindingId != nil {
                     stopTalkback(detail: nil)
+                    keepaliveTask?.cancel()
+                    keepaliveTask = nil
+                    releaseMediaAndAudio()
                     phase = .error("远程查看信令中断：\(error.localizedDescription)")
                     statusDetail = "视频信令已断开：\(error.localizedDescription)"
                     onLog?("远程查看信令断开：\(error.localizedDescription)", true)
@@ -404,6 +447,7 @@ final class RemoteViewClient: ObservableObject {
 
         case "authfail":
             let reason = (json["reason"] as? String) ?? (json["code"] as? String) ?? (json["message"] as? String) ?? "鉴权失败"
+            stop(reason: "AUTH_FAILED", sendBye: false)
             phase = .error("远程查看鉴权失败：\(reason)")
             statusDetail = "车机拒绝远程查看：\(reason)"
             onLog?("远程查看 authfail：\(reason)", true)
@@ -481,6 +525,11 @@ final class RemoteViewClient: ObservableObject {
                     if isConnected && self.phase == .negotiating {
                         self.phase = .streaming
                         self.statusDetail = "实时媒体连接已建立（\(stateText)）。"
+                    } else if stateText == "ICE 失败" {
+                        self.stop(reason: "ICE_FAILED", sendBye: true)
+                        self.phase = .error("视频媒体通道建立失败（ICE 失败），请检查网络后重试。")
+                        self.statusDetail = "WebRTC 媒体通道无法打通，已释放车机摄像头。"
+                        onLog?("WebRTC ICE 失败，已自动结束远程查看。", true)
                     }
                 }
             }

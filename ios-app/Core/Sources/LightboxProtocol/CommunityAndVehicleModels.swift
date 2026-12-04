@@ -91,14 +91,31 @@ public struct PedestrianAlertField: Identifiable, Equatable, Sendable {
         self.value = value
     }
 
+    public var stepSize: Int {
+        let lower = key.lowercased()
+        if lower.contains("cooldown") || lower.contains("silent") || lower.contains("mute") || lower.contains("window") || lower.contains("remind") {
+            return 10
+        }
+        if lower.contains("dwell") || lower.contains("interval") || lower.contains("sec") {
+            return 5
+        }
+        return 1
+    }
+
     public static func friendlyLabel(for key: String) -> String {
-        switch key {
+        switch key.lowercased() {
         case "dwell_seconds", "dwell_sec", "min_dwell_sec": return "停留触发时长（秒）"
         case "window_seconds", "window_sec": return "检测时间窗口（秒）"
         case "cooldown_seconds", "cooldown_sec": return "提醒冷却间隔（秒）"
         case "min_hits", "hit_count": return "连续命中次数"
         case "silent_seconds", "mute_sec": return "静默保护时长（秒）"
         case "interval_seconds", "poll_sec": return "采样间隔（秒）"
+        case "remind_interval_sec", "remind_interval_seconds": return "重复提醒间隔（秒）"
+        case "distance_m", "max_distance_m": return "监测距离上限（米）"
+        case "radius_m": return "监测半径（米）"
+        case "hourly_limit": return "每小时最大提醒次数"
+        case "daily_limit": return "每日最大提醒次数"
+        case "incident_limit": return "单次事件最大提醒数"
         default: return key
         }
     }

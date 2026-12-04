@@ -155,10 +155,42 @@ public struct DashcamVideoItem: Identifiable, Equatable, Hashable, Codable, Send
         return Date(timeIntervalSince1970: seconds)
     }
 
+    public var localizedSource: String {
+        switch source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "loop", "normal", "cyclic", "driving": return "循环录像"
+        case "event", "emergency", "locked", "lock", "collision", "impact", "sos": return "紧急事件"
+        case "parking", "sentry", "guard", "park": return "哨兵驻车"
+        case "manual", "capture", "photo", "snapshot": return "手动录制"
+        default: return source
+        }
+    }
+
+    public var cameraChannel: String {
+        let lower = (name + " " + source).lowercased()
+        if lower.contains("front") || lower.contains("_f_") || lower.hasSuffix("_f.mp4") || lower.contains("前") {
+            return "前视"
+        }
+        if lower.contains("rear") || lower.contains("back") || lower.contains("_r_") || lower.hasSuffix("_r.mp4") || lower.contains("后") {
+            return "后视"
+        }
+        if lower.contains("left") || lower.contains("_l_") || lower.hasSuffix("_l.mp4") || lower.contains("左") {
+            return "左侧"
+        }
+        if lower.contains("right") || lower.contains("_ri_") || lower.contains("右") {
+            return "右侧"
+        }
+        if lower.contains("cabin") || lower.contains("inner") || lower.contains("oms") || lower.contains("车内") {
+            return "车内"
+        }
+        return "全部视角"
+    }
+
     public static func isValidVideoId(_ id: String) -> Bool {
         guard (8...32).contains(id.count) else { return false }
         return id.unicodeScalars.allSatisfy { scalar in
-            (scalar.value >= 48 && scalar.value <= 57) || (scalar.value >= 97 && scalar.value <= 102)
+            (scalar.value >= 48 && scalar.value <= 57)
+                || (scalar.value >= 97 && scalar.value <= 102)
+                || (scalar.value >= 65 && scalar.value <= 70)
         }
     }
 

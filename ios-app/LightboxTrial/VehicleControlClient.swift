@@ -30,9 +30,11 @@ final class VehicleControlClient: ObservableObject {
     @Published var capabilities = ControlCapabilities()
     @Published var libraryRevision: String = ""
     @Published var lightLibrary: [LightLibraryItem] = []
+    @Published var builtinLights: [BuiltinLightPreset] = []
     @Published var vehicleState: [String: String] = [:]
     @Published var vehicleTelemetry: VehicleTelemetrySnapshot = .empty
     @Published var lastVehicleInfoUpdatedAt: Date?
+    @Published var isShowingCachedTelemetry: Bool = false
     @Published var pendingCommandLabel: String?
     @Published var lastFeedback: String?
     @Published var lastFeedbackIsError = false
@@ -42,6 +44,8 @@ final class VehicleControlClient: ObservableObject {
     private var connectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var followUpTask: Task<Void, Never>?
+    private var keepaliveTask: Task<Void, Never>?
+    private var controlAuthSent = false
     private var sessionId: String = ""
     private var commandSeq: Int = 0
     private var pendingCommandId: String?
@@ -59,9 +63,11 @@ final class VehicleControlClient: ObservableObject {
         capabilities = ControlCapabilities()
         libraryRevision = ""
         lightLibrary = []
+        builtinLights = []
         vehicleState = [:]
         vehicleTelemetry = .empty
         lastVehicleInfoUpdatedAt = nil
+        isShowingCachedTelemetry = false
         lastFeedback = nil
         lastFeedbackIsError = false
     }
@@ -103,6 +109,9 @@ final class VehicleControlClient: ObservableObject {
         connectTask = nil
         followUpTask?.cancel()
         followUpTask = nil
+        keepaliveTask?.cancel()
+        keepaliveTask = nil
+        controlAuthSent = false
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: "CONTROL_EXIT") {
             ws.send(.string(bye)) { _ in }
@@ -182,14 +191,20 @@ final class VehicleControlClient: ObservableObject {
     }
 
     func syncVehicleStatus() {
-        if capabilities.supports(capability: "vehicle_info", action: "status") {
+        // Mirror Android P3/A.java:33: "同步车辆状态" sends lights.status first; its ack chains
+        // wallpaper.status -> vehicle_info.status and refreshes configRevision for scene/builtin commands.
+        if capabilities.supports(capability: "lights", action: "status") {
+            sendControl(capability: "lights", action: "status", args: [:], label: "同步车辆状态")
+        } else if capabilities.supports(capability: "vehicle_info", action: "status") {
             requestVehicleInfoStatus()
-        } else if capabilities.supports(capability: "lights", action: "status") {
-            sendControl(capability: "lights", action: "status", args: [:], label: "同步灯语状态")
         } else {
             lastFeedback = "当前车机未声明状态查询能力。"
             lastFeedbackIsError = true
         }
+    }
+
+    var currentConfigRevision: String? {
+        ControlProtocolCodec.configRevision(in: vehicleState)
     }
 
     func requestVehicleInfoStatus() {
@@ -227,10 +242,12 @@ final class VehicleControlClient: ObservableObject {
         let requiresRevision = (capability == "lights" && action == "apply_builtin")
             || (capability == "lights.scene" && (action == "clear" || action == "set_gaze"))
         if requiresRevision {
-            let rev = vehicleState["configRevision"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !rev.isEmpty else {
-                lastFeedback = "尚未取得车辆配置版本（configRevision），请先点击「同步状态」后再试。"
+            guard let rev = currentConfigRevision, !rev.isEmpty else {
+                lastFeedback = "正在同步车辆配置版本，请稍候再试一次。"
                 lastFeedbackIsError = true
+                if capabilities.supports(capability: "lights", action: "status") {
+                    sendControl(capability: "lights", action: "status", args: [:], label: "同步车辆状态")
+                }
                 return
             }
             finalArgs["expectedRevision"] = rev
@@ -363,7 +380,11 @@ final class VehicleControlClient: ObservableObject {
             let carOnline = (json["car"] as? Bool) ?? false
             if carOnline {
                 statusDetail = "车机在线，正在同步控制能力…"
-                sendControlAuth()
+                if !phase.isReady {
+                    // Re-auth once the car comes online (an auth sent while it was offline may be dropped).
+                    controlAuthSent = false
+                    sendControlAuth()
+                }
             } else {
                 phase = .waitingCar
                 statusDetail = "车机当前不在线，请确认车机已启动 LIGHTBOX MAX。"
@@ -377,6 +398,10 @@ final class VehicleControlClient: ObservableObject {
                 return
             }
             capabilities = ControlCapabilities.parse(from: json["capabilities"])
+            let parsedCatalog = BuiltinLightPreset.parseCatalog(from: json["catalog"])
+            if !parsedCatalog.isEmpty {
+                builtinLights = parsedCatalog
+            }
             let parsedLibrary = LightLibraryItem.parseLibrary(from: json["library"])
             if !parsedLibrary.items.isEmpty {
                 libraryRevision = parsedLibrary.revision
@@ -391,18 +416,19 @@ final class VehicleControlClient: ObservableObject {
             statusDetail = "已连接车机控制通道（灯语库 \(lightLibrary.count) 项）。"
             onLog?("车控握手成功：capabilities=\(capabilities.supported.keys.sorted().joined(separator: ",")), 灯语 \(lightLibrary.count) 项。", false)
 
-            // Follow Android Q3/p.java: automatically fetch light catalog -> lights.status -> vehicle_info.status
+            // Follow Android Q3/p.java: catalog -> lights.status -> wallpaper.status -> vehicle_info.status
             let attemptId = activeAttemptId
             scheduleFollowUp(delayNs: 180_000_000, attemptId: attemptId) { [weak self] in
                 guard let self else { return }
                 if self.lightLibrary.isEmpty && self.capabilities.supports(capability: "lights.library", action: "catalog") {
                     self.refreshLightLibrary()
+                } else if self.capabilities.supports(capability: "lights", action: "status") {
+                    self.sendControl(capability: "lights", action: "status", args: [:], label: "同步车辆状态")
                 } else if self.capabilities.supports(capability: "vehicle_info", action: "status") {
                     self.requestVehicleInfoStatus()
-                } else if self.capabilities.supports(capability: "lights", action: "status") {
-                    self.sendControl(capability: "lights", action: "status", args: [:], label: "同步灯语状态")
                 }
             }
+            startKeepalive(attemptId: attemptId)
 
         case "capabilities":
             capabilities = ControlCapabilities.parse(from: json["capabilities"] ?? json["value"] ?? json)
@@ -489,15 +515,60 @@ final class VehicleControlClient: ObservableObject {
     }
 
     private func sendControlAuth() {
+        guard !controlAuthSent else { return }
         guard let msg = ControlProtocolCodec.controlAuthMessage(session: sessionId) else { return }
+        controlAuthSent = true
         webSocketTask?.send(.string(msg)) { _ in }
+    }
+
+    /// 20s WebSocket ping so NAT / load balancers never silently drop an idle control channel.
+    private func startKeepalive(attemptId: UUID?) {
+        keepaliveTask?.cancel()
+        keepaliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard !Task.isCancelled, let self, self.activeAttemptId == attemptId, let ws = self.webSocketTask else { return }
+                ws.sendPing { _ in }
+            }
+        }
+    }
+
+    private static func telemetryCacheKey(for bindingId: String) -> String {
+        "cached_vehicle_state_v1_\(bindingId)"
+    }
+
+    private static func telemetryCacheTimestampKey(for bindingId: String) -> String {
+        "cached_vehicle_state_ts_v1_\(bindingId)"
+    }
+
+    /// Loads last-known vehicle telemetry from disk so the dashboard stays informative while the car is asleep.
+    func loadCachedTelemetry(for bindingId: String) {
+        guard vehicleTelemetry.isEmpty else { return }
+        guard let data = UserDefaults.standard.data(forKey: Self.telemetryCacheKey(for: bindingId)),
+              let cached = try? JSONDecoder().decode([String: String].self, from: data),
+              !cached.isEmpty else { return }
+        vehicleState = cached
+        vehicleTelemetry = VehicleTelemetrySnapshot.parse(from: cached)
+        let ts = UserDefaults.standard.double(forKey: Self.telemetryCacheTimestampKey(for: bindingId))
+        if ts > 0 {
+            lastVehicleInfoUpdatedAt = Date(timeIntervalSince1970: ts)
+        }
+        isShowingCachedTelemetry = true
     }
 
     private func mergeVehicleState(_ flat: [String: String]) {
         guard !flat.isEmpty else { return }
         vehicleState.merge(flat) { _, new in new }
         vehicleTelemetry = VehicleTelemetrySnapshot.parse(from: vehicleState)
-        lastVehicleInfoUpdatedAt = Date()
+        let now = Date()
+        lastVehicleInfoUpdatedAt = now
+        isShowingCachedTelemetry = false
+        if let bindingId = activeBindingId,
+           !vehicleTelemetry.isEmpty,
+           let encoded = try? JSONEncoder().encode(vehicleState) {
+            UserDefaults.standard.set(encoded, forKey: Self.telemetryCacheKey(for: bindingId))
+            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.telemetryCacheTimestampKey(for: bindingId))
+        }
     }
 
     private func scheduleFollowUp(delayNs: UInt64, attemptId: UUID?, action: @escaping @MainActor () -> Void) {

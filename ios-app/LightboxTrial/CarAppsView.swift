@@ -1,17 +1,31 @@
 import SwiftUI
 
 struct CarAppsView: View {
+    enum AppFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case installed = "已安装"
+        case residue = "卸载残留"
+        var id: String { rawValue }
+    }
+
     @ObservedObject var store: AppSessionStore
     @State private var searchText = ""
+    @State private var appFilter: AppFilter = .all
     @State private var pendingUninstallApp: CarInstalledApp?
+    @State private var pendingClearDataApp: CarInstalledApp?
     @State private var showHudEnableConfirm = false
 
     private var filteredApps: [CarInstalledApp] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty { return store.carThirdPartyApps }
-        return store.carThirdPartyApps.filter {
-            $0.displayName.localizedCaseInsensitiveContains(query)
-                || $0.packageName.localizedCaseInsensitiveContains(query)
+        return store.carThirdPartyApps.filter { app in
+            switch appFilter {
+            case .all: break
+            case .installed: guard app.isInstalled else { return false }
+            case .residue: guard !app.isInstalled else { return false }
+            }
+            guard !query.isEmpty else { return true }
+            return app.displayName.localizedCaseInsensitiveContains(query)
+                || app.packageName.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -24,6 +38,12 @@ struct CarAppsView: View {
             spaceSection
             if let status = store.carMaintenanceStatus {
                 healthSection(status)
+            } else if let note = store.carMaintenanceNote {
+                Section("状态提示") {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(note.contains("失败") ? Color.red : Color.secondary)
+                }
             }
             if !store.carThirdPartyApps.isEmpty {
                 appsSection
@@ -34,6 +54,31 @@ struct CarAppsView: View {
         .onAppear {
             if store.selectedUserId == AppSessionStore.defaultUserSentinel {
                 store.selectedUserId = store.connectedDeviceInfo?.users.first?.id ?? 12
+            }
+            if store.connectedDeviceInfo != nil && store.carThirdPartyApps.isEmpty && !store.isRefreshingCarApps {
+                store.refreshCarAppsAndHealth()
+            }
+        }
+        .confirmationDialog(
+            "确认清除该第三方应用的数据？",
+            isPresented: Binding(
+                get: { pendingClearDataApp != nil },
+                set: { if !$0 { pendingClearDataApp = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let app = pendingClearDataApp {
+                Button("清除数据（\(app.displayName)）", role: .destructive) {
+                    store.clearCarAppData(app)
+                    pendingClearDataApp = nil
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingClearDataApp = nil
+            }
+        } message: {
+            if let app = pendingClearDataApp {
+                Text("将对 user \(activeUserId) 执行 `pm clear --user \(activeUserId) \(app.packageName)`，会清空登录态与缓存设置。")
             }
         }
         .confirmationDialog(
@@ -201,10 +246,18 @@ struct CarAppsView: View {
 
     private var appsSection: some View {
         Section("第三方应用列表（\(filteredApps.count)）") {
+            Picker("筛选", selection: $appFilter) {
+                ForEach(AppFilter.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+
             ForEach(filteredApps) { app in
                 CarAppRow(
                     app: app,
                     disabled: store.isRefreshingCarApps,
+                    onClearData: { pendingClearDataApp = app },
                     onUninstall: { pendingUninstallApp = app }
                 )
             }
@@ -215,6 +268,7 @@ struct CarAppsView: View {
 private struct CarAppRow: View {
     let app: CarInstalledApp
     let disabled: Bool
+    let onClearData: () -> Void
     let onUninstall: () -> Void
 
     var body: some View {
@@ -245,6 +299,14 @@ private struct CarAppRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if app.isInstalled {
+                Button(action: onClearData) {
+                    Text("清数据")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .disabled(disabled)
+            }
             Button(role: .destructive, action: onUninstall) {
                 Text(app.isInstalled ? "卸载" : "清理")
                     .font(.caption)

@@ -98,7 +98,7 @@ struct ConnectionView: View {
 
             targetUserPicker
 
-            Toggle("安装 MAX 后自动补开悬浮窗权限并拉起服务", isOn: $store.enableLightboxPostSetup)
+            Toggle("安装 MAX / 后排控车后自动补开悬浮窗权限并拉起服务", isOn: $store.enableLightboxPostSetup)
                 .font(.subheadline)
 
             ForEach(OfficialCarPackageKind.allCases) { kind in
@@ -120,8 +120,9 @@ struct ConnectionView: View {
                     }
                 }
             } else if let status = store.downloadStatus {
-                Label(status, systemImage: "checkmark.circle")
+                Label(status, systemImage: store.downloadFailed ? "exclamationmark.triangle.fill" : "checkmark.circle")
                     .font(.caption)
+                    .foregroundStyle(store.downloadFailed ? Color.red : Color.primary)
             }
 
             if let otaError = store.otaError {
@@ -131,11 +132,18 @@ struct ConnectionView: View {
             }
 
             if isConnected {
-                Button(role: .destructive) {
-                    pendingUninstallKind = .lightboxMax
+                Menu {
+                    ForEach(OfficialCarPackageKind.allCases) { kind in
+                        Button(role: .destructive) {
+                            pendingUninstallKind = kind
+                        } label: {
+                            Label("彻底卸载 \(kind.title)", systemImage: "trash.slash")
+                        }
+                    }
                 } label: {
-                    Label("彻底卸载车机端 LIGHTBOX MAX（清残留解决签名冲突）", systemImage: "trash.slash")
+                    Label("彻底卸载官方套件（多空间清残留解决签名冲突）", systemImage: "trash.slash")
                         .font(.subheadline)
+                        .foregroundStyle(.red)
                 }
                 .disabled(store.isInstalling)
             }
@@ -144,7 +152,7 @@ struct ConnectionView: View {
         } header: {
             Text("官方车机软件（学玩 OTA）")
         } footer: {
-            Text("建议先在家庭 Wi-Fi / 5G 下点击“下载并校验”将安装包缓存在本机，上车连领克 900 热点并通过下方 ADB 认证后即可离线一键推送安装。")
+            Text("建议先在家庭 Wi-Fi / 5G 下“下载并校验”缓存在本机，上车连热点后离线一键推送安装。注意：领克 900 后排吸顶屏为独立 Android 设备，安装「后排控车」需先连接后排屏自己的热点。")
         }
     }
 
@@ -251,8 +259,9 @@ struct ConnectionView: View {
                     .foregroundStyle(.secondary)
             }
         } else if let status = store.installStatus {
-            Label(status, systemImage: "checkmark.seal")
+            Label(status, systemImage: store.installFailed ? "exclamationmark.triangle.fill" : "checkmark.seal")
                 .font(.caption)
+                .foregroundStyle(store.installFailed ? Color.red : Color.primary)
         }
 
         if let output = store.installOutput {

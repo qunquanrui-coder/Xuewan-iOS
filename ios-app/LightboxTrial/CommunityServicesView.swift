@@ -154,11 +154,11 @@ struct CommunityServicesView: View {
                                 get: { store.pedestrianAlert?.enabled ?? false },
                                 set: { store.pedestrianAlert?.enabled = $0 }
                             ))
-                            Toggle("仅限警务/高敏场景触发（police_only）", isOn: Binding(
+                            Toggle("仅限疑似警务人员触发", isOn: Binding(
                                 get: { store.pedestrianAlert?.policeOnly ?? true },
                                 set: { store.pedestrianAlert?.policeOnly = $0 }
                             ))
-                            Toggle("仅锁车状态下生效（locked_only）", isOn: Binding(
+                            Toggle("仅锁车状态下监测", isOn: Binding(
                                 get: { store.pedestrianAlert?.lockedOnly ?? true },
                                 set: { store.pedestrianAlert?.lockedOnly = $0 }
                             ))
@@ -177,7 +177,8 @@ struct CommunityServicesView: View {
                                             store.pedestrianAlert = alert
                                         }
                                     ),
-                                    in: 0...3600
+                                    in: 0...3600,
+                                    step: field.stepSize
                                 ) {
                                     HStack {
                                         Text(field.label)

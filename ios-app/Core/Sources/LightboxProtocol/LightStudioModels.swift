@@ -173,7 +173,7 @@ public struct LightStudioReceiveEndpoint: Equatable, Hashable, Sendable {
         return LightStudioReceiveEndpoint(
             host: host,
             port: port,
-            token: token,
+            token: token.lowercased(),
             supportsStatic: queryMap["static"] == "1",
             supportsSingleSide: queryMap["single_side"] == "1"
         )
@@ -182,7 +182,9 @@ public struct LightStudioReceiveEndpoint: Equatable, Hashable, Sendable {
     public static func isValidToken(_ token: String) -> Bool {
         guard token.count == 32 else { return false }
         return token.unicodeScalars.allSatisfy { s in
-            (s.value >= 48 && s.value <= 57) || (s.value >= 97 && s.value <= 102)
+            (s.value >= 48 && s.value <= 57)
+                || (s.value >= 97 && s.value <= 102)
+                || (s.value >= 65 && s.value <= 70)
         }
     }
 

@@ -22,6 +22,7 @@ def main() -> None:
     parser.add_argument("--build", required=True, help="CFBundleVersion build number (e.g. 16)")
     parser.add_argument("--size", required=True, type=int, help="Exact IPA file size in bytes")
     parser.add_argument("--notes", required=True, help="Release description text")
+    parser.add_argument("--sha256", default="", help="Optional IPA SHA-256 hex digest")
     parser.add_argument(
         "--date",
         default=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -32,15 +33,31 @@ def main() -> None:
     ver = args.version.lstrip("v")
     tag = f"v{ver}"
     download_url = f"https://github.com/{REPO_SLUG}/releases/download/{tag}/LightboxTrial-unsigned.ipa"
+    cdn_icon_url = f"https://cdn.jsdelivr.net/gh/{REPO_SLUG}@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 
     data = json.loads(REPO_JSON.read_text(encoding="utf-8"))
+    data["iconURL"] = cdn_icon_url
     app = data["apps"][0]
+    app["iconURL"] = cdn_icon_url
+    app["localizedDescription"] = (
+        "学玩 LIGHTBOX 手机端（领克 900 / Flyme Auto 2.5）原生 iOS 移植版：\n"
+        "• 官方车机包 OTA 下载、SHA-256 校验、随机热点网关发现、多屏空间（user 12/13/100）ADB 安装与权限体检\n"
+        "• 车机应用市场在线浏览、带进度下载并一键推送安装\n"
+        "• 行车记录仪热点扫码直连、在线播放、字节完整性校验与保存到相册\n"
+        "• 车辆实时信息全量中文看板、四轮胎压图示与离线缓存\n"
+        "• 远程灯语库、车机内置灯效、凝视场景开关与 WebRTC 实时查看/远程喊话\n"
+        "• 灯语创作工作室（前 364×28 / 后 246×8 双段布局、视频裁剪、本地分享与热点传车机）\n"
+        "• 社区动态、官方公告、行人停留预警配置与带图意见反馈\n"
+        "• 原生适配标准 iPhone（iOS 16+）与 iPhone Duo 折叠屏分栏布局"
+    )
     app["version"] = ver
     app["buildVersion"] = str(args.build)
     app["versionDate"] = args.date
     app["versionDescription"] = args.notes
     app["downloadURL"] = download_url
     app["size"] = args.size
+    if args.sha256:
+        app["sha256"] = args.sha256.lower()
 
     new_entry = {
         "version": ver,
@@ -51,6 +68,8 @@ def main() -> None:
         "size": args.size,
         "minOSVersion": app.get("minOSVersion", "16.0"),
     }
+    if args.sha256:
+        new_entry["sha256"] = args.sha256.lower()
     versions = [v for v in app.get("versions", []) if v.get("version") != ver]
     versions.insert(0, new_entry)
     app["versions"] = versions[:15]

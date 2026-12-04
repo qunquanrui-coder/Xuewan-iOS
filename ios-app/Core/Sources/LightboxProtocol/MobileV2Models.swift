@@ -234,6 +234,25 @@ public enum MobileAPIEnvelope {
         let message = (msg?.isEmpty == false ? msg : detail) ?? ""
         throw MobileAPIError(httpStatus: httpStatus, code: codeStr, serverMessage: message)
     }
+
+    /// `/vehicles` may return a bare array or wrap it as `{vehicles|items|list: [...]}`.
+    public static func extractObjectList(_ raw: Any, keys: [String] = ["vehicles", "items", "list", "bindings"]) -> [[String: Any]]? {
+        if let list = raw as? [[String: Any]] { return list }
+        if let dict = raw as? [String: Any] {
+            for key in keys {
+                if let list = dict[key] as? [[String: Any]] { return list }
+            }
+            if dict["binding_id"] != nil { return [dict] }
+        }
+        return nil
+    }
+
+    /// Feedback/receipt ids are numeric in v2 but tolerate string ids from future servers.
+    public static func extractIdentifier(_ raw: Any?) -> String? {
+        if let n = raw as? NSNumber { return n.stringValue }
+        if let s = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { return s }
+        return nil
+    }
 }
 
 // MARK: - RTC / Control Session Ticket
@@ -405,7 +424,7 @@ public struct LightLibraryItem: Identifiable, Equatable, Hashable, Codable, Send
         case "static": return "静态"
         case "dynamic": return "动态"
         case "realtime": return "实时"
-        case "blast": return "氛围"
+        case "blast": return "爆闪"
         default: return type
         }
     }
@@ -446,7 +465,89 @@ public struct LightLibraryItem: Identifiable, Equatable, Hashable, Codable, Send
     }
 }
 
+/// Built-in car light effects announced in `authok.catalog`, applied via `lights.apply_builtin {key}`.
+public struct BuiltinLightPreset: Identifiable, Equatable, Hashable, Sendable {
+    public var id: String { key }
+    public let key: String
+    public let label: String
+
+    public init(key: String, label: String) {
+        self.key = key
+        self.label = label
+    }
+
+    private static func isValidKey(_ key: String) -> Bool {
+        guard (1...96).contains(key.count) else { return false }
+        return key.unicodeScalars.allSatisfy { s in
+            CharacterSet.alphanumerics.contains(s) || s == "_" || s == "-" || s == "." || s == ":"
+        }
+    }
+
+    /// Lenient parser accepting `[{key,label}]`, `{items|builtins|effects: [...]}`, `{key: label}` or `["key"]`.
+    public static func parseCatalog(from raw: Any?) -> [BuiltinLightPreset] {
+        var result: [BuiltinLightPreset] = []
+        var seen: Set<String> = []
+
+        func append(key rawKey: String?, label rawLabel: String?) {
+            let key = (rawKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isValidKey(key), seen.insert(key).inserted else { return }
+            let label = String(((rawLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)).prefix(48))
+            result.append(BuiltinLightPreset(key: key, label: label.isEmpty ? key : label))
+        }
+
+        func parseArray(_ arr: [Any]) {
+            for entry in arr.prefix(200) {
+                if let str = entry as? String {
+                    append(key: str, label: nil)
+                } else if let dict = entry as? [String: Any] {
+                    if let enabled = dict["enabled"] as? Bool, !enabled { continue }
+                    let key = (dict["key"] as? String) ?? (dict["id"] as? String) ?? (dict["name"] as? String)
+                    let label = (dict["label"] as? String) ?? (dict["title"] as? String) ?? (dict["name"] as? String)
+                    append(key: key, label: label)
+                }
+            }
+        }
+
+        if let arr = raw as? [Any] {
+            parseArray(arr)
+        } else if let dict = raw as? [String: Any] {
+            if let arr = (dict["items"] ?? dict["builtins"] ?? dict["builtin"] ?? dict["effects"]) as? [Any] {
+                parseArray(arr)
+            } else {
+                for (key, value) in dict.sorted(by: { $0.key < $1.key }) where key != "revision" && key != "t" {
+                    if let label = value as? String {
+                        append(key: key, label: label)
+                    } else if let nested = value as? [String: Any] {
+                        append(key: key, label: (nested["label"] as? String) ?? (nested["title"] as? String))
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
 public enum ControlProtocolCodec {
+    /// Finds the light configuration revision required by `apply_builtin` / `lights.scene.*`
+    /// regardless of whether the car reported it at top level or nested under `lights.` / `state.`.
+    public static func configRevision(in state: [String: String]) -> String? {
+        let preferred = ["configRevision", "lights.configRevision", "config_revision", "lights.config_revision"]
+        for key in preferred {
+            if let value = state[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        let fallback = state
+            .filter { key, value in
+                let leaf = key.split(separator: ".").last.map(String.init)?.lowercased() ?? ""
+                return (leaf == "configrevision" || leaf == "config_revision")
+                    && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            .sorted { $0.key.count < $1.key.count }
+            .first
+        return fallback?.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public static func flattenState(_ raw: Any?, maxDepth: Int = 4) -> [String: String] {
         guard let dict = raw as? [String: Any] else { return [:] }
         var output: [String: String] = [:]
@@ -557,6 +658,11 @@ public struct RemoteCameraInfo: Identifiable, Equatable, Hashable, Sendable {
         case "oms_inner_front": return "车内2"
         default: return "摄像头 \(fallbackIndex + 1)"
         }
+    }
+
+    /// Android 2.5.0 un-mirrors the second cabin camera; its raw frames arrive horizontally flipped.
+    public static func requiresHorizontalUnmirror(cameraId: String?) -> Bool {
+        cameraId == "oms_inner_front"
     }
 
     public static func parseCamList(from json: [String: Any]) -> [RemoteCameraInfo] {

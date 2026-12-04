@@ -250,4 +250,85 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(byKey["battery.high_voltage.energy_condition_pct"]?.label, "高压电池健康度")
         XCTAssertEqual(byKey["battery.high_voltage.energy_condition_pct"]?.value, "97.5%")
     }
+
+    func testAuditV080ProtocolParityAndEdgeCases() throws {
+        // 1. configRevision lookup (top-level & nested)
+        XCTAssertEqual(ControlProtocolCodec.configRevision(in: ["configRevision": "rev-42"]), "rev-42")
+        XCTAssertEqual(ControlProtocolCodec.configRevision(in: ["lights.configRevision": "rev-99"]), "rev-99")
+        XCTAssertNil(ControlProtocolCodec.configRevision(in: ["lights.active": "true"]))
+
+        // 2. BuiltinLightPreset catalog parser (objects, map, string array, enabled filter)
+        let catalogObj: [String: Any] = [
+            "items": [
+                ["key": "welcome_wave", "label": "迎宾波浪"],
+                ["key": "disabled_fx", "label": "已禁用", "enabled": false],
+                ["key": "welcome_wave", "label": "重复键应忽略"]
+            ]
+        ]
+        let presets = BuiltinLightPreset.parseCatalog(from: catalogObj)
+        XCTAssertEqual(presets.count, 1)
+        XCTAssertEqual(presets.first?.key, "welcome_wave")
+        XCTAssertEqual(presets.first?.label, "迎宾波浪")
+
+        let mapPresets = BuiltinLightPreset.parseCatalog(from: ["aurora": "极光", "pulse": "呼吸"])
+        XCTAssertEqual(mapPresets.count, 2)
+
+        // 3. MobileAPIEnvelope resilient /vehicles list & flexible receipt id
+        let wrappedList = MobileAPIEnvelope.extractObjectList(["vehicles": [["binding_id": "b1"]]])
+        XCTAssertEqual(wrappedList?.count, 1)
+        let bareList = MobileAPIEnvelope.extractObjectList([["binding_id": "b1"], ["binding_id": "b2"]])
+        XCTAssertEqual(bareList?.count, 2)
+        XCTAssertEqual(MobileAPIEnvelope.extractIdentifier(NSNumber(value: 1024)), "1024")
+        XCTAssertEqual(MobileAPIEnvelope.extractIdentifier("fb-abc-9"), "fb-abc-9")
+
+        // 4. RemoteCameraInfo horizontal un-mirror for second cabin camera
+        XCTAssertTrue(RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: "oms_inner_front"))
+        XCTAssertFalse(RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: "4"))
+        XCTAssertFalse(RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: nil))
+
+        // 5. LightLibraryItem blast -> 爆闪
+        let blastItem = LightLibraryItem(id: "item-blast", key: "k", label: "闪烁", type: "blast", source: "builtin", isFactory: false)
+        XCTAssertEqual(blastItem.typeLabel, "爆闪")
+
+        // 6. QRPayload Wi-Fi password starting with escaped colon
+        let wifiColon = QRPayload.parse("WIFI:T:WPA;S:Lynk900-AP;P:\\:secret:123;;")
+        XCTAssertEqual(wifiColon, .wifiHotspot(ssid: "Lynk900-AP", password: ":secret:123", security: "WPA"))
+
+        // 7. DashcamVideoItem uppercase hex ID, localizedSource & cameraChannel
+        let dashJSON = """
+        {"files":[{"id":"ABCDEF0123456789","name":"20261204_front_001.mp4","size":1048576,"modifiedAt":1796300000,"source":"event"}]}
+        """.data(using: .utf8)!
+        let videos = try DashcamVideoItem.parseFilesResponse(dashJSON)
+        XCTAssertEqual(videos.count, 1)
+        XCTAssertEqual(videos[0].localizedSource, "紧急事件")
+        XCTAssertEqual(videos[0].cameraChannel, "前视")
+
+        // 8. LightStudio uppercase hex token normalization, work name rules & dynamic manifest
+        let upperToken = "ABCDEF0123456789ABCDEF0123456789"
+        let ep = LightStudioReceiveEndpoint.parse(qrString: "http://192.168.43.1:18888/?kind=video-light-pair&v=1&token=\(upperToken)")
+        XCTAssertEqual(ep?.token, upperToken.lowercased())
+        XCTAssertFalse(LightStudioReceiveEndpoint.isValidWorkName("我的灯语"))
+        XCTAssertTrue(LightStudioReceiveEndpoint.isValidWorkName("领克900星河"))
+
+        let dynManifest = LightStudioManifest(
+            kind: .dynamicVideo,
+            name: "星河动态",
+            seconds: 5.0,
+            frontSha256: String(repeating: "A", count: 64),
+            rearSha256: String(repeating: "B", count: 64),
+            singleSide: false
+        )
+        let dynJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: try dynManifest.encodeJSON()) as? [String: Any])
+        XCTAssertEqual(dynJSON["schema"] as? Int, 1)
+        XCTAssertNil(dynJSON["kind"])
+
+        // 9. PedestrianAlertField expanded labels & step sizes
+        XCTAssertEqual(PedestrianAlertField.friendlyLabel(for: "distance_m"), "监测距离上限（米）")
+        XCTAssertEqual(PedestrianAlertField(key: "cooldown_sec", label: "", value: 60).stepSize, 10)
+        XCTAssertEqual(PedestrianAlertField(key: "min_hits", label: "", value: 3).stepSize, 1)
+
+        // 10. Negative telemetry formatting
+        XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-12.400000000000002", maxDecimals: 1, unit: "°C"), "-12.4°C")
+        XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-0.000000000000001", maxDecimals: 2, unit: " A"), "0 A")
+    }
 }

@@ -7,7 +7,7 @@ final class CarMarketClient {
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 60
+        config.timeoutIntervalForResource = 600
         return URLSession(configuration: config)
     }()
 
@@ -54,13 +54,31 @@ final class CarMarketClient {
         return resolved
     }
 
-    func downloadDirectAPK(from url: URL, suggestedName: String) async throws -> URL {
-        let (tmpURL, resp) = try await session.download(from: url)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-        guard (200..<300).contains(code) else {
-            throw NSError(domain: "CarMarket", code: code, userInfo: [NSLocalizedDescriptionKey: "下载 APK 失败（HTTP \(code)）"])
+    func downloadDirectAPK(
+        from url: URL,
+        suggestedName: String,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async throws -> URL {
+        let delegate = CarMarketDownloadDelegate(onProgress: onProgress)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 600
+        let dlSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { dlSession.finishTasksAndInvalidate() }
+
+        let tmpURL = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+                let task = dlSession.downloadTask(with: url)
+                if delegate.attach(continuation: continuation, task: task) {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            delegate.cancel()
         }
+
         guard let baseCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            try? FileManager.default.removeItem(at: tmpURL)
             throw NSError(domain: "CarMarket", code: -3, userInfo: [NSLocalizedDescriptionKey: "无法访问本机缓存目录"])
         }
         let cacheDir = baseCache.appendingPathComponent("CarMarketAPKs", isDirectory: true)
@@ -71,6 +89,91 @@ final class CarMarketClient {
         try? FileManager.default.removeItem(at: dest)
         try FileManager.default.moveItem(at: tmpURL, to: dest)
         return dest
+    }
+}
+
+private final class CarMarketDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    let onProgress: @Sendable (Int64, Int64) -> Void
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    private weak var task: URLSessionDownloadTask?
+    private var completed = false
+    private var cancelled = false
+
+    init(onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func attach(continuation: CheckedContinuation<URL, Error>, task: URLSessionDownloadTask) -> Bool {
+        lock.lock()
+        if cancelled {
+            completed = true
+            lock.unlock()
+            task.cancel()
+            continuation.resume(throwing: CancellationError())
+            return false
+        }
+        self.continuation = continuation
+        self.task = task
+        lock.unlock()
+        return true
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let active = task
+        let cont = completed ? nil : continuation
+        if cont != nil {
+            completed = true
+            continuation = nil
+        }
+        lock.unlock()
+        active?.cancel()
+        cont?.resume(throwing: CancellationError())
+    }
+
+    private func resumeOnce(_ result: Result<URL, Error>) {
+        lock.lock()
+        guard !completed else {
+            lock.unlock()
+            return
+        }
+        completed = true
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        onProgress(totalBytesWritten, max(totalBytesExpectedToWrite, totalBytesWritten))
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            resumeOnce(.failure(NSError(domain: "CarMarket", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "下载 APK 失败（HTTP \(http.statusCode)）"])))
+            return
+        }
+        let tempCopy = FileManager.default.temporaryDirectory.appendingPathComponent("market-\(UUID().uuidString).apk")
+        do {
+            try? FileManager.default.removeItem(at: tempCopy)
+            try FileManager.default.moveItem(at: location, to: tempCopy)
+            resumeOnce(.success(tempCopy))
+        } catch {
+            resumeOnce(.failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
+                resumeOnce(.failure(CancellationError()))
+            } else {
+                resumeOnce(.failure(error))
+            }
+        }
     }
 }
 
@@ -158,11 +261,31 @@ struct CarMarketView: View {
                             selectedApp = app
                         } label: {
                             HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: iconName(for: app.category))
-                                    .font(.title3)
-                                    .foregroundStyle(.white)
-                                    .frame(width: 42, height: 42)
-                                    .background(Color.teal.gradient, in: RoundedRectangle(cornerRadius: 10))
+                                Group {
+                                    if let iconURL = app.iconURL {
+                                        AsyncImage(url: iconURL) { phase in
+                                            if case .success(let image) = phase {
+                                                image
+                                                    .resizable()
+                                                    .scaledToFill()
+                                            } else {
+                                                Image(systemName: iconName(for: app.category))
+                                                    .font(.title3)
+                                                    .foregroundStyle(.white)
+                                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                                    .background(Color.teal.gradient)
+                                            }
+                                        }
+                                    } else {
+                                        Image(systemName: iconName(for: app.category))
+                                            .font(.title3)
+                                            .foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            .background(Color.teal.gradient)
+                                    }
+                                }
+                                .frame(width: 42, height: 42)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
 
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
@@ -253,8 +376,15 @@ private struct CarMarketDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var busyPackageId: Int?
+    @State private var downloadProgress: Double = 0
+    @State private var downloadTask: Task<Void, Never>?
+    @State private var downloadedReadyForInstall = false
     @State private var statusText: String?
     @State private var statusIsError = false
+
+    private var installedPackages: Set<String> {
+        Set(store.carThirdPartyApps.filter(\.isInstalled).map(\.packageName))
+    }
 
     var body: some View {
         List {
@@ -284,25 +414,49 @@ private struct CarMarketDetailSheet: View {
                                     .background(Color.teal.opacity(0.16), in: Capsule())
                                     .foregroundStyle(.teal)
                             }
+                            if !pkg.packageName.isEmpty && installedPackages.contains(pkg.packageName) {
+                                Text("车机已装")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(.green)
+                            }
                             Spacer()
-                            Button {
-                                handlePackageTap(pkg)
-                            } label: {
-                                if busyPackageId == pkg.id {
-                                    ProgressView()
-                                } else {
+                            if busyPackageId == pkg.id {
+                                Button("取消", role: .destructive) {
+                                    downloadTask?.cancel()
+                                }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                            } else {
+                                Button {
+                                    handlePackageTap(pkg)
+                                } label: {
                                     Text("获取安装包")
                                         .font(.caption.weight(.semibold))
                                 }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.teal)
+                                .disabled(busyPackageId != nil)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.teal)
-                            .disabled(busyPackageId != nil)
                         }
                         if !pkg.packageName.isEmpty {
                             Text(pkg.packageName)
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
+                        }
+                        if pkg.apkSize > 0 || pkg.downloadCount > 0 {
+                            HStack(spacing: 10) {
+                                if pkg.apkSize > 0 {
+                                    Text("大小：\(ByteCountFormatter.string(fromByteCount: pkg.apkSize, countStyle: .file))")
+                                }
+                                if pkg.downloadCount > 0 {
+                                    Text("下载：\(pkg.downloadCount) 次")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         }
                         if !pkg.note.isEmpty {
                             Text(pkg.note)
@@ -313,10 +467,33 @@ private struct CarMarketDetailSheet: View {
                     .padding(.vertical, 4)
                 }
 
+                if busyPackageId != nil && downloadProgress > 0 {
+                    ProgressView(value: downloadProgress)
+                }
+
                 if let statusText {
                     Text(statusText)
                         .font(.caption)
                         .foregroundStyle(statusIsError ? Color.red : Color.teal)
+                }
+
+                if downloadedReadyForInstall && store.selectedAPKURL != nil && !store.isImportingAPK {
+                    if store.connectedDeviceInfo != nil {
+                        Button {
+                            store.installSelectedAPK()
+                            dismiss()
+                        } label: {
+                            Label("立即推送安装到当前车机", systemImage: "arrow.up.doc.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.teal)
+                        .disabled(store.isInstalling)
+                    } else {
+                        Text("已就绪：连接车机热点并在「车机安装」页认证 ADB 后，即可一键推送安装。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             } header: {
                 Text("可用包名渠道（\(app.packages.count)）")
@@ -328,29 +505,56 @@ private struct CarMarketDetailSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("关闭") { dismiss() }
+                Button("关闭") {
+                    downloadTask?.cancel()
+                    dismiss()
+                }
             }
+        }
+        .onDisappear {
+            downloadTask?.cancel()
         }
     }
 
     private func handlePackageTap(_ pkg: CarMarketPackage) {
+        downloadTask?.cancel()
         busyPackageId = pkg.id
+        downloadProgress = 0
+        downloadedReadyForInstall = false
         statusIsError = false
         statusText = "正在获取「\(pkg.name)」下载地址…"
 
-        Task {
-            defer { busyPackageId = nil }
+        downloadTask = Task {
+            defer {
+                busyPackageId = nil
+                downloadTask = nil
+            }
             do {
                 let resolved = try await CarMarketClient.shared.resolvePackageDownload(packageId: pkg.id)
                 if resolved.isDirectAPK {
-                    statusText = "正在下载并校验 APK…"
+                    statusText = "正在下载 APK…"
                     let fileURL = try await CarMarketClient.shared.downloadDirectAPK(
                         from: resolved.url,
                         suggestedName: "\(app.name)-\(pkg.name).apk"
-                    )
+                    ) { written, total in
+                        Task { @MainActor in
+                            guard total > 0 else { return }
+                            self.downloadProgress = Double(written) / Double(total)
+                            self.statusText = String(
+                                format: "正在下载：%.1f%%（%@ / %@）",
+                                self.downloadProgress * 100,
+                                ByteCountFormatter.string(fromByteCount: written, countStyle: .file),
+                                ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                            )
+                        }
+                    }
+                    defer { try? FileManager.default.removeItem(at: fileURL) }
+                    statusText = "下载完成，正在校验 SHA-256 并载入待装区…"
                     let fp = try await store.importCustomAPKAsync(from: fileURL)
+                    downloadProgress = 1.0
+                    downloadedReadyForInstall = true
                     statusIsError = false
-                    statusText = "校验通过并已载入「车机安装」：\(fp.name)（SHA \(fp.sha256.prefix(12))…），连接车机 ADB 后即可一键推送。"
+                    statusText = "校验通过并已载入「车机安装」：\(fp.name)（SHA \(fp.sha256.prefix(12))…）"
                     store.appendLog("应用市场已下载并校验直链 APK：\(fp.name)（\(pkg.name)）")
                 } else {
                     await MainActor.run {
@@ -360,6 +564,10 @@ private struct CarMarketDetailSheet: View {
                     statusText = "已在 Safari 打开网盘下载页；下载完成后在「车机安装」导入该 APK 即可推送车机。"
                     store.appendLog("应用市场已打开渠道下载页：\(app.name)（\(pkg.name)）")
                 }
+            } catch is CancellationError {
+                statusIsError = false
+                statusText = "已取消下载。"
+                downloadProgress = 0
             } catch {
                 statusIsError = true
                 statusText = "获取失败：\(error.localizedDescription)"

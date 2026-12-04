@@ -7,23 +7,30 @@ struct DashcamView: View {
     @State private var manualAddress = ""
     @State private var showManualSheet = false
     @State private var selectedSourceFilter = "全部"
+    @State private var searchText = ""
     @State private var previewVideo: DashcamVideoItem?
 
     private var availableSources: [String] {
         var sources = ["全部"]
         for item in store.dashcamVideos {
-            if !sources.contains(item.source) {
-                sources.append(item.source)
+            let label = item.localizedSource
+            if !sources.contains(label) {
+                sources.append(label)
             }
         }
         return sources
     }
 
     private var filteredVideos: [DashcamVideoItem] {
-        if selectedSourceFilter == "全部" {
-            return store.dashcamVideos
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.dashcamVideos.filter { item in
+            let srcMatch = (selectedSourceFilter == "全部") || (item.localizedSource == selectedSourceFilter)
+            let qMatch = q.isEmpty
+                || item.name.localizedCaseInsensitiveContains(q)
+                || item.localizedSource.localizedCaseInsensitiveContains(q)
+                || item.cameraChannel.localizedCaseInsensitiveContains(q)
+            return srcMatch && qMatch
         }
-        return store.dashcamVideos.filter { $0.source == selectedSourceFilter }
     }
 
     var body: some View {
@@ -152,6 +159,12 @@ struct DashcamView: View {
                 }
             }
             .navigationTitle("行车记录仪")
+            .searchable(text: $searchText, prompt: "搜索录像文件名、分类或视角")
+            .onChange(of: store.dashcamVideos) { _ in
+                if !availableSources.contains(selectedSourceFilter) {
+                    selectedSourceFilter = "全部"
+                }
+            }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { code in
                     store.handleDashcamQRCode(code)
@@ -224,12 +237,20 @@ private struct DashcamVideoRow: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(2)
                     HStack(spacing: 8) {
-                        Text(video.source)
+                        Text(video.localizedSource)
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.teal.opacity(0.14), in: Capsule())
                             .foregroundStyle(.teal)
+                        if video.cameraChannel != "全部视角" {
+                            Text(video.cameraChannel)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.indigo.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.indigo)
+                        }
                         Text(ByteCountFormatter.string(fromByteCount: video.size, countStyle: .file))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -281,11 +302,27 @@ private struct DashcamPlayerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+    @State private var streamError: String?
+    @State private var statusObservation: NSKeyValueObservation?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let player {
+                if let streamError {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(.orange)
+                        Text("无法在线播放该车机录像")
+                            .font(.headline)
+                        Text(streamError)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let player {
                     VideoPlayer(player: player)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -303,7 +340,7 @@ private struct DashcamPlayerSheet: View {
                         Text(video.name)
                             .font(.footnote.weight(.semibold))
                             .lineLimit(1)
-                        Text("\(video.source) · \(ByteCountFormatter.string(fromByteCount: video.size, countStyle: .file))")
+                        Text("\(video.localizedSource) · \(ByteCountFormatter.string(fromByteCount: video.size, countStyle: .file))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -329,12 +366,24 @@ private struct DashcamPlayerSheet: View {
             .onAppear {
                 if let asset = DashcamClient.shared.makePreviewAsset(endpoint: endpoint, video: video) {
                     let item = AVPlayerItem(asset: asset)
+                    statusObservation = item.observe(\.status, options: [.new]) { observedItem, _ in
+                        if observedItem.status == .failed {
+                            let detail = observedItem.error?.localizedDescription ?? "请确认仍连接车机热点且车机记录仪传输页未关闭。"
+                            Task { @MainActor in
+                                self.streamError = detail
+                            }
+                        }
+                    }
                     let avPlayer = AVPlayer(playerItem: item)
                     self.player = avPlayer
                     avPlayer.play()
+                } else {
+                    streamError = "无法构造车机录像播放地址。"
                 }
             }
             .onDisappear {
+                statusObservation?.invalidate()
+                statusObservation = nil
                 player?.pause()
                 player = nil
             }

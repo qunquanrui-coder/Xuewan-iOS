@@ -176,6 +176,10 @@ final class ADBConnection: @unchecked Sendable {
                     session.protocolVersion = message.arg0
                     session.peerMaxData = max(4096, min(Int(message.arg1), Int(ADBMessage.defaultMaxData)))
                     session.banner = ADBDeviceBanner(payload: message.payload)
+                    let stateLower = session.banner.state.lowercased()
+                    if !stateLower.isEmpty && stateLower != "device" {
+                        throw ADBClientError.protocolError("对端当前处于 \(session.banner.state) 状态，无法执行安装或管理命令。")
+                    }
                     onStatus("ADB 握手完成：\(session.banner.displayName)")
                     return session
 
@@ -304,7 +308,7 @@ final class ADBConnection: @unchecked Sendable {
         from fileURL: URL,
         remoteFileName: String? = nil,
         targetUserId: Int? = nil,
-        configureLightboxMax: Bool = false,
+        postSetupPackageKind: OfficialCarPackageKind? = nil,
         onStatus: @escaping @Sendable (String) -> Void,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> String {
@@ -319,11 +323,18 @@ final class ADBConnection: @unchecked Sendable {
         }
 
         let remotePath = ADBSyncProtocol.safeRemoteAPKPath(fileName: remoteFileName ?? fileURL.lastPathComponent)
-        // Remove any stale file at the same path before uploading.
-        _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
+        // Remove the target path plus any partial uploads left behind by earlier interrupted pushes.
+        _ = try? await runShell("rm -f '\(remotePath)' /data/local/tmp/xuewan_*.apk", timeout: 10)
 
         onStatus("正在通过 ADB sync 上传至 \(remotePath)（\(ByteCountFormatter.string(fromByteCount: Int64(totalSize), countStyle: .file))）…")
-        try await pushFile(fileURL: fileURL, totalBytes: Int64(totalSize), remotePath: remotePath, onProgress: onProgress)
+        do {
+            try await pushFile(fileURL: fileURL, totalBytes: Int64(totalSize), remotePath: remotePath, onProgress: onProgress)
+        } catch {
+            if isAlive {
+                _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
+            }
+            throw error
+        }
 
         // Ensure world-readable permissions and strictly verify remote file size matches local size exactly.
         let verifyOutput = try await runShell(
@@ -366,11 +377,20 @@ final class ADBConnection: @unchecked Sendable {
         _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
         var summary = try installResult.get()
 
-        if configureLightboxMax && summary.localizedCaseInsensitiveContains("Success") {
-            let userId = targetUserId ?? 12
-            onStatus("安装成功，正在校验并开启 user \(userId) 的悬浮窗权限与服务…")
-            let postSummary = await configureLightboxPostInstall(userId: userId)
-            summary += "\n" + postSummary
+        if let setupKind = postSetupPackageKind, summary.localizedCaseInsensitiveContains("Success") {
+            let userId = targetUserId ?? setupKind.defaultTargetUserId
+            switch setupKind {
+            case .lightboxMax:
+                onStatus("安装成功，正在校验并开启 user \(userId) 的中控悬浮窗权限与服务…")
+                let postSummary = await configureLightboxPostInstall(userId: userId)
+                summary += "\n" + postSummary
+            case .lightboxRear:
+                onStatus("安装成功，正在校验并开启 user \(userId) 的后排悬浮球权限与服务…")
+                let postSummary = await configureLightboxRearPostInstall(userId: userId)
+                summary += "\n" + postSummary
+            case .lightboxWallpaper:
+                break
+            }
         }
         return summary
     }
@@ -577,6 +597,41 @@ final class ADBConnection: @unchecked Sendable {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Safely clears app data for a verified third-party package in the selected user space (never touches system apps).
+    func clearThirdPartyPackageData(_ packageName: String, userId: Int) async throws -> String {
+        guard CarAppParser.isSafePackageName(packageName) else {
+            throw ADBClientError.protocolError("包名格式无效：\(packageName)")
+        }
+        let thirdPartyList = try await runShell("pm list packages -3 -u --user \(userId) 2>&1", timeout: 10)
+        let validThirdParty = Set(CarAppParser.parsePackageList(thirdPartyList))
+        guard validThirdParty.contains(packageName) else {
+            throw ADBClientError.protocolError("仅允许清理第三方应用数据，系统应用受保护不可操作。")
+        }
+        let out = try await runShell("pm clear --user \(userId) \(packageName) 2>&1", timeout: 20)
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func configureLightboxRearPostInstall(userId: Int) async -> String {
+        var lines: [String] = []
+        let pkg = OfficialCarPackageKind.lightboxRear.expectedPackageName
+        let pathOut = (try? await runShell("pm path --user \(userId) \(pkg) 2>&1", timeout: 10)) ?? ""
+        if pathOut.contains("package:") {
+            lines.append("已确认 \(pkg) 存在于 user \(userId)")
+        } else {
+            lines.append("提示：pm path --user \(userId) 未返回后排包路径（\(pathOut.trimmingCharacters(in: .whitespacesAndNewlines))）")
+        }
+        _ = try? await runShell("appops set --user \(userId) \(pkg) SYSTEM_ALERT_WINDOW allow 2>&1", timeout: 10)
+        let opOut = ((try? await runShell("appops get --user \(userId) \(pkg) SYSTEM_ALERT_WINDOW 2>&1", timeout: 10)) ?? "").lowercased()
+        if opOut.contains("allow") {
+            lines.append("后排悬浮窗权限 SYSTEM_ALERT_WINDOW：已开启")
+            _ = try? await runShell("am start-foreground-service --user \(userId) -n \(pkg)/.FloatButtonService 2>&1", timeout: 10)
+            lines.append("已发送后排悬浮球后台服务拉起指令")
+        } else {
+            lines.append("后排悬浮窗权限未确认开启（可在后排屏幕系统设置中手动允许）")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private func configureLightboxPostInstall(userId: Int) async -> String {
         var lines: [String] = []
         let pathOut = (try? await runShell("pm path --user \(userId) uk.xuewan.lightbox 2>&1", timeout: 10)) ?? ""
@@ -629,8 +684,15 @@ final class ADBConnection: @unchecked Sendable {
 
             var sentBytes: Int64 = 0
             let chunkLimit = min(ADBSyncProtocol.maxDataChunkSize, max(4096, peerMaxData - 8))
-            while let chunk = try handle.read(upToCount: chunkLimit), !chunk.isEmpty {
+            while true {
                 try Task.checkCancellation()
+                let nextChunk: Data? = try autoreleasepool {
+                    guard let chunk = try handle.read(upToCount: chunkLimit), !chunk.isEmpty else {
+                        return nil
+                    }
+                    return chunk
+                }
+                guard let chunk = nextChunk else { break }
                 try await sendSyncBytes(
                     ADBSyncProtocol.dataChunk(chunk),
                     localId: localId,
@@ -733,6 +795,7 @@ final class ADBConnection: @unchecked Sendable {
     }
 
     private func allocateLocalId() -> UInt32 {
+        if nextLocalId == 0 { nextLocalId = 1 }
         defer { nextLocalId &+= 1 }
         return nextLocalId
     }
@@ -794,14 +857,31 @@ final class ADBConnection: @unchecked Sendable {
 
     private func readMessage(timeout: TimeInterval, isAuthorizationWait: Bool = false) async throws -> ADBMessage {
         let headerData = try await readExact(ADBMessage.headerSize, timeout: timeout, isAuthorizationWait: isAuthorizationWait)
-        let header = try ADBMessage.Header(data: headerData)
-        let payload: Data
-        if header.dataLength > 0 {
-            payload = try await readExact(header.dataLength, timeout: max(timeout, 15), isAuthorizationWait: false)
-        } else {
-            payload = Data()
+        do {
+            let header = try ADBMessage.Header(data: headerData)
+            let payload: Data
+            if header.dataLength > 0 {
+                payload = try await readExact(header.dataLength, timeout: max(timeout, 15), isAuthorizationWait: false)
+            } else {
+                payload = Data()
+            }
+            return try ADBMessage.decode(header: header, payload: payload, protocolVersion: protocolVersion)
+        } catch let error as ADBClientError {
+            throw error
+        } catch {
+            // Framing/checksum failure: the byte stream can no longer be trusted.
+            disconnect()
+            throw error
         }
-        return try ADBMessage.decode(header: header, payload: payload, protocolVersion: protocolVersion)
+    }
+
+    /// Must be called on `queue`. Marks the connection dead so it is never reused after a framing hazard.
+    private func poisonOnQueue() {
+        setAlive(false)
+        guard !closed else { return }
+        closed = true
+        connection.stateUpdateHandler = nil
+        connection.cancel()
     }
 
     private func readExact(_ count: Int, timeout: TimeInterval, isAuthorizationWait: Bool) async throws -> Data {
@@ -820,6 +900,9 @@ final class ADBConnection: @unchecked Sendable {
 
                 self.queue.asyncAfter(deadline: .now() + timeout) {
                     if !resumed {
+                        // A pending NWConnection.receive would later swallow bytes and desynchronize the
+                        // 24-byte ADB framing, so poison this connection instead of reusing it.
+                        self.poisonOnQueue()
                         finish(.failure(isAuthorizationWait ? ADBClientError.authorizationTimedOut : ADBClientError.connectionTimedOut))
                     }
                 }
@@ -834,6 +917,7 @@ final class ADBConnection: @unchecked Sendable {
                     self.connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { chunk, _, isComplete, error in
                         guard !resumed else { return }
                         if let error {
+                            self.poisonOnQueue()
                             finish(.failure(error))
                             return
                         }

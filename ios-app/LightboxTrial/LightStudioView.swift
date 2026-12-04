@@ -4,13 +4,12 @@ import UIKit
 
 struct LightStudioView: View {
     @ObservedObject var store: AppSessionStore
+    @ObservedObject var studio: LightStudioDraftStore
 
-    @State private var workName = "星河领克"
-    @State private var workKind: LightStudioWorkKind = .staticImage
-    @State private var duration: Double = 5.0
-    @State private var editingSide = 0 // 0=前灯, 1=后灯
-    @State private var frontConfig = LightStudioSideConfig(mode: .text, text: "LYNK & CO 900", colorPresetId: "cyan", motion: .still)
-    @State private var rearConfig = LightStudioSideConfig(mode: .text, text: "LIGHTBOX", colorPresetId: "red", motion: .still)
+    init(store: AppSessionStore) {
+        self.store = store
+        self.studio = store.lightStudio
+    }
 
     @State private var frontPhotoItem: PhotosPickerItem?
     @State private var rearPhotoItem: PhotosPickerItem?
@@ -25,31 +24,16 @@ struct LightStudioView: View {
 
     @State private var isExporting = false
     @State private var exportProgress: Double = 0.0
-    @State private var exportStatus: String?
-    @State private var exportIsError = false
-    @State private var readyPackage: ReadyLightStudioPackage?
 
     @State private var showQRScanner = false
     @State private var isTransferring = false
 
     private let previewTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
 
-    private var currentDraftSignature: String {
-        let trimmed = workName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let durKey = workKind == .staticImage ? "static" : String(format: "%.1f", duration)
-        return "\(trimmed)|\(workKind.rawValue)|\(durKey)|F:\(frontConfig.draftSignature)|R:\(rearConfig.draftSignature)"
-    }
-
-    private var activeReadyPackage: ReadyLightStudioPackage? {
-        guard let pkg = readyPackage, pkg.draftSignature == currentDraftSignature else {
-            return nil
-        }
-        return pkg
-    }
-
     var body: some View {
         Form {
             previewSection
+            templatesSection
             metadataSection
             sideEditorSection
             exportAndSendSection
@@ -57,19 +41,25 @@ struct LightStudioView: View {
         .navigationTitle("灯语创作工作室")
         .onReceive(previewTimer) { _ in
             guard isPlayingPreview else { return }
-            let targetDuration = max(1.0, workKind == .staticImage ? 2.5 : duration)
+            let targetDuration = max(1.0, studio.workKind == .staticImage ? 2.5 : studio.duration)
             let step = 0.08 / targetDuration
             previewProgress = (previewProgress + step).truncatingRemainder(dividingBy: 1.0)
             previewTickCount += 1
-            if workKind == .dynamicVideo && previewTickCount % 3 == 0 {
+            if studio.workKind == .dynamicVideo && previewTickCount % 3 == 0 {
                 let elapsed = previewProgress * targetDuration
-                if frontConfig.mode == .video {
+                if studio.frontConfig.mode == .video {
                     refreshVideoPreviewFrameAtTimeline(isRear: false, elapsed: elapsed)
                 }
-                if rearConfig.mode == .video {
+                if studio.rearConfig.mode == .video {
                     refreshVideoPreviewFrameAtTimeline(isRear: true, elapsed: elapsed)
                 }
             }
+        }
+        .onAppear {
+            consumePendingCarEndpointIfNeeded()
+        }
+        .onChange(of: store.pendingLightStudioEndpoint) { _ in
+            consumePendingCarEndpointIfNeeded()
         }
         .onChange(of: frontPhotoItem) { newItem in
             loadPhoto(newItem, isRear: false)
@@ -83,23 +73,25 @@ struct LightStudioView: View {
         .onChange(of: rearVideoItem) { newItem in
             loadVideo(newItem, isRear: true)
         }
-        .onChange(of: frontConfig.videoStartTime) { newStart in
+        .onChange(of: studio.frontConfig.videoStartTime) { newStart in
             refreshVideoPreviewFrame(isRear: false, seconds: newStart)
         }
-        .onChange(of: rearConfig.videoStartTime) { newStart in
+        .onChange(of: studio.rearConfig.videoStartTime) { newStart in
             refreshVideoPreviewFrame(isRear: true, seconds: newStart)
         }
-        .onChange(of: workKind) { newKind in
+        .onChange(of: studio.workKind) { newKind in
             if newKind == .staticImage {
                 isPlayingPreview = false
+                studio.frontConfig.videoPreviewBlackout = false
+                studio.rearConfig.videoPreviewBlackout = false
             }
         }
-        .onChange(of: currentDraftSignature) { newSig in
-            if let existing = readyPackage, existing.draftSignature != newSig {
-                readyPackage = nil
+        .onChange(of: studio.currentDraftSignature) { newSig in
+            if let existing = studio.readyPackage, existing.draftSignature != newSig {
+                studio.readyPackage = nil
                 if !isExporting && !isTransferring {
-                    exportIsError = false
-                    exportStatus = "灯语内容或类型已变更，请重新生成灯语包后再发送。"
+                    studio.exportIsError = false
+                    studio.exportStatus = "灯语内容或类型已变更，请重新生成灯语包后再发送。"
                 }
             }
         }
@@ -116,18 +108,20 @@ struct LightStudioView: View {
     // MARK: - Live Pixel Matrix Preview
 
     private var previewSection: some View {
-        let p = workKind == .staticImage ? 0.0 : previewProgress
+        let p = studio.workKind == .staticImage ? 0.0 : previewProgress
         let frontImg = LightStudioRenderer.renderFrame(
-            config: frontConfig,
+            config: studio.frontConfig,
             width: LightStudioCanvasSpec.frontWidth,
             height: LightStudioCanvasSpec.frontHeight,
-            progress: p
+            progress: p,
+            isRearDualStrip: false
         )
         let rearImg = LightStudioRenderer.renderFrame(
-            config: rearConfig,
+            config: studio.rearConfig,
             width: LightStudioCanvasSpec.rearWidth,
             height: LightStudioCanvasSpec.rearHeight,
-            progress: p
+            progress: p,
+            isRearDualStrip: true
         )
 
         return Section {
@@ -137,7 +131,7 @@ struct LightStudioView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if workKind == .dynamicVideo {
+                    if studio.workKind == .dynamicVideo {
                         Button {
                             isPlayingPreview.toggle()
                         } label: {
@@ -156,17 +150,41 @@ struct LightStudioView: View {
                     .padding(6)
                     .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
 
-                Text("后灯实际像素预览（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)，左右各 123×8）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("后灯实际像素预览（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)，左右各 123×8）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(studio.rearConfig.rearLayout.title)
+                        .font(.caption2)
+                        .foregroundStyle(.teal)
+                }
 
-                Image(uiImage: rearImg)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .padding(6)
-                    .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+                ZStack {
+                    Image(uiImage: rearImg)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .padding(6)
+                        .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+
+                    // Physical Lynk & Co 900 center tail emblem gap indicator
+                    VStack(spacing: 1) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.35))
+                            .frame(width: 1, height: 10)
+                        Text("车标")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.black.opacity(0.85), in: Capsule())
+                        Rectangle()
+                            .fill(Color.white.opacity(0.35))
+                            .frame(width: 1, height: 10)
+                    }
+                }
             }
             .padding(.vertical, 4)
         } header: {
@@ -174,22 +192,44 @@ struct LightStudioView: View {
         }
     }
 
+    // MARK: - One-Click Templates
+
+    private var templatesSection: some View {
+        Section("一键场景模板") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(LightStudioTemplate.presets) { tpl in
+                        Button {
+                            studio.applyTemplate(tpl)
+                        } label: {
+                            Label(tpl.title, systemImage: "sparkles")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.teal)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
     // MARK: - Work Metadata
 
     private var metadataSection: some View {
         Section("作品属性") {
-            TextField("作品名称（1~20 字）", text: $workName)
+            TextField("作品名称（1~20 字）", text: $studio.workName)
                 .autocorrectionDisabled()
 
-            Picker("作品类型", selection: $workKind) {
+            Picker("作品类型", selection: $studio.workKind) {
                 ForEach(LightStudioWorkKind.allCases) { kind in
                     Text(kind.title).tag(kind)
                 }
             }
             .pickerStyle(.segmented)
 
-            if workKind == .dynamicVideo {
-                Picker("动态时长", selection: $duration) {
+            if studio.workKind == .dynamicVideo {
+                Picker("动态时长", selection: $studio.duration) {
                     ForEach(LightStudioCanvasSpec.supportedDurations, id: \.self) { sec in
                         Text("\(sec == 2.5 ? "2.5" : String(Int(sec))) 秒").tag(sec)
                     }
@@ -202,15 +242,24 @@ struct LightStudioView: View {
     // MARK: - Front / Rear Side Editor
 
     private var sideEditorSection: some View {
-        let isRear = (editingSide == 1)
-        let sideBinding = isRear ? $rearConfig : $frontConfig
+        let isRear = (studio.editingSide == 1)
+        let sideBinding = isRear ? $studio.rearConfig : $studio.frontConfig
 
         return Section("编辑前灯 / 后灯内容") {
-            Picker("当前编辑侧", selection: $editingSide) {
+            Picker("当前编辑侧", selection: $studio.editingSide) {
                 Text("前灯（\(LightStudioCanvasSpec.frontWidth)×\(LightStudioCanvasSpec.frontHeight)）").tag(0)
                 Text("后灯（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)）").tag(1)
             }
             .pickerStyle(.segmented)
+
+            if isRear {
+                Picker("后灯双段排布", selection: $studio.rearConfig.rearLayout) {
+                    ForEach(LightStudioRearLayout.allCases) { layout in
+                        Text(layout.title).tag(layout)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
 
             Picker("内容来源", selection: sideBinding.mode) {
                 ForEach(LightStudioSideMode.allCases) { m in
@@ -256,27 +305,23 @@ struct LightStudioView: View {
             } else if sideBinding.wrappedValue.mode == .image {
                 if isRear {
                     PhotosPicker(selection: $rearPhotoItem, matching: .images) {
-                        Label(rearConfig.image == nil ? "从相册选择后灯图片" : "更换后灯图片", systemImage: "photo")
+                        Label(studio.rearConfig.image == nil ? "从相册选择后灯图片" : "更换后灯图片", systemImage: "photo")
                     }
                 } else {
                     PhotosPicker(selection: $frontPhotoItem, matching: .images) {
-                        Label(frontConfig.image == nil ? "从相册选择前灯图片" : "更换前灯图片", systemImage: "photo")
+                        Label(studio.frontConfig.image == nil ? "从相册选择前灯图片" : "更换前灯图片", systemImage: "photo")
                     }
                 }
 
-                HStack {
-                    Text("画面缩放")
-                        .font(.caption)
-                    Slider(value: sideBinding.imageScale, in: 0.6...2.2)
-                }
+                mediaFramingSliders(sideBinding)
             } else if sideBinding.wrappedValue.mode == .video {
                 if isRear {
                     PhotosPicker(selection: $rearVideoItem, matching: .videos) {
-                        Label(rearConfig.videoURL == nil ? "从相册选择后灯视频" : "更换后灯视频", systemImage: "film")
+                        Label(studio.rearConfig.videoURL == nil ? "从相册选择后灯视频" : "更换后灯视频", systemImage: "film")
                     }
                 } else {
                     PhotosPicker(selection: $frontVideoItem, matching: .videos) {
-                        Label(frontConfig.videoURL == nil ? "从相册选择前灯视频" : "更换前灯视频", systemImage: "film")
+                        Label(studio.frontConfig.videoURL == nil ? "从相册选择前灯视频" : "更换前灯视频", systemImage: "film")
                     }
                 }
 
@@ -307,7 +352,7 @@ struct LightStudioView: View {
                     }
                 }
 
-                if workKind == .dynamicVideo {
+                if studio.workKind == .dynamicVideo {
                     Picker("片尾不足时长处理", selection: sideBinding.videoEndBehavior) {
                         ForEach(LightStudioVideoEndBehavior.allCases) { behavior in
                             Text(behavior.title).tag(behavior)
@@ -315,21 +360,17 @@ struct LightStudioView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    if vidDur > 0.2 && sideBinding.wrappedValue.videoStartTime + duration > vidDur {
+                    if vidDur > 0.2 && sideBinding.wrappedValue.videoStartTime + studio.duration > vidDur {
                         let remain = max(0, vidDur - sideBinding.wrappedValue.videoStartTime)
-                        Text(String(format: "所选片段剩余 %.1fs < 目标时长 %.1fs，末尾将按「%@」处理（预览与导出一致）。", remain, duration, sideBinding.wrappedValue.videoEndBehavior.title))
+                        Text(String(format: "所选片段剩余 %.1fs < 目标时长 %.1fs，末尾将按「%@」处理（预览与导出一致）。", remain, studio.duration, sideBinding.wrappedValue.videoEndBehavior.title))
                             .font(.caption2)
                             .foregroundStyle(Color.orange)
                     }
                 }
 
-                HStack {
-                    Text("画面缩放")
-                        .font(.caption)
-                    Slider(value: sideBinding.imageScale, in: 0.6...2.2)
-                }
+                mediaFramingSliders(sideBinding)
 
-                Text(workKind == .dynamicVideo
+                Text(studio.workKind == .dynamicVideo
                      ? "导出时将自动按 30fps 截取所选片段并封装为车机兼容 H.264 MP4。"
                      : "当前为静态灯语模式，将截取视频起始帧生成静态 PNG；如需动态播放请切换到「动态灯语」。")
                     .font(.caption2)
@@ -340,13 +381,32 @@ struct LightStudioView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if workKind == .dynamicVideo && sideBinding.wrappedValue.mode != .off && sideBinding.wrappedValue.mode != .video {
+            if studio.workKind == .dynamicVideo && sideBinding.wrappedValue.mode != .off && sideBinding.wrappedValue.mode != .video {
                 Picker("动态效果", selection: sideBinding.motion) {
                     ForEach(LightStudioMotion.allCases) { m in
                         Text(m.title).tag(m)
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func mediaFramingSliders(_ sideBinding: Binding<LightStudioSideConfig>) -> some View {
+        HStack {
+            Text("画面缩放")
+                .font(.caption)
+            Slider(value: sideBinding.imageScale, in: 0.6...2.2)
+        }
+        HStack {
+            Text("左右取景")
+                .font(.caption)
+            Slider(value: sideBinding.panX, in: -1.0...1.0)
+        }
+        HStack {
+            Text("上下取景")
+                .font(.caption)
+            Slider(value: sideBinding.panY, in: -1.0...1.0)
         }
     }
 
@@ -357,7 +417,7 @@ struct LightStudioView: View {
             if isExporting {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: exportProgress)
-                    Text(exportStatus ?? "正在导出…")
+                    Text(studio.exportStatus ?? "正在导出…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -373,7 +433,7 @@ struct LightStudioView: View {
                 .disabled(isTransferring)
             }
 
-            if let pkg = activeReadyPackage {
+            if let pkg = studio.activeReadyPackage {
                 Button {
                     showQRScanner = true
                 } label: {
@@ -391,12 +451,20 @@ struct LightStudioView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.indigo)
                 .disabled(isTransferring || isExporting)
+
+                if let shareURL = pkg.localShareURL {
+                    ShareLink(item: shareURL, preview: SharePreview("\(pkg.workName)-edited-light.zip")) {
+                        Label("保存到“文件”或分享给车友（ZIP）", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
 
-            if let status = exportStatus, !isExporting {
+            if let status = studio.exportStatus, !isExporting {
                 Text(status)
                     .font(.caption)
-                    .foregroundStyle(exportIsError ? Color.red : Color.teal)
+                    .foregroundStyle(studio.exportIsError ? Color.red : Color.teal)
             }
         } header: {
             Text("导出与发送到车机")
@@ -407,6 +475,17 @@ struct LightStudioView: View {
 
     // MARK: - Actions
 
+    private func consumePendingCarEndpointIfNeeded() {
+        guard let ep = store.pendingLightStudioEndpoint else { return }
+        store.pendingLightStudioEndpoint = nil
+        if let pkg = studio.activeReadyPackage {
+            sendPackage(pkg, to: ep)
+        } else {
+            studio.exportIsError = false
+            studio.exportStatus = "已识别车机接收端 \(ep.host):\(ep.port)，请先点「1. 生成前后整套灯语包」后再扫码发送。"
+        }
+    }
+
     private func loadPhoto(_ item: PhotosPickerItem?, isRear: Bool) {
         guard let item else { return }
         Task {
@@ -414,11 +493,11 @@ struct LightStudioView: View {
                let img = UIImage(data: data) {
                 await MainActor.run {
                     if isRear {
-                        rearConfig.image = img
-                        rearConfig.imageRevision += 1
+                        studio.rearConfig.image = img
+                        studio.rearConfig.imageRevision += 1
                     } else {
-                        frontConfig.image = img
-                        frontConfig.imageRevision += 1
+                        studio.frontConfig.image = img
+                        studio.frontConfig.imageRevision += 1
                     }
                 }
             }
@@ -437,35 +516,37 @@ struct LightStudioView: View {
                 let info = await LightStudioRenderer.inspectVideo(url: picked.url)
                 await MainActor.run {
                     if isRear {
-                        if let old = rearConfig.videoURL, old != picked.url {
+                        if let old = studio.rearConfig.videoURL, old != picked.url {
                             try? FileManager.default.removeItem(at: old)
                         }
-                        rearConfig.videoURL = picked.url
-                        rearConfig.videoDuration = info.duration
-                        rearConfig.videoStartTime = 0
-                        rearConfig.videoPreviewFrame = info.previewFrame
-                        rearConfig.videoRevision += 1
+                        studio.rearConfig.videoURL = picked.url
+                        studio.rearConfig.videoDuration = info.duration
+                        studio.rearConfig.videoStartTime = 0
+                        studio.rearConfig.videoPreviewBlackout = false
+                        studio.rearConfig.videoPreviewFrame = info.previewFrame
+                        studio.rearConfig.videoRevision += 1
                     } else {
-                        if let old = frontConfig.videoURL, old != picked.url {
+                        if let old = studio.frontConfig.videoURL, old != picked.url {
                             try? FileManager.default.removeItem(at: old)
                         }
-                        frontConfig.videoURL = picked.url
-                        frontConfig.videoDuration = info.duration
-                        frontConfig.videoStartTime = 0
-                        frontConfig.videoPreviewFrame = info.previewFrame
-                        frontConfig.videoRevision += 1
+                        studio.frontConfig.videoURL = picked.url
+                        studio.frontConfig.videoDuration = info.duration
+                        studio.frontConfig.videoStartTime = 0
+                        studio.frontConfig.videoPreviewBlackout = false
+                        studio.frontConfig.videoPreviewFrame = info.previewFrame
+                        studio.frontConfig.videoRevision += 1
                     }
-                    if self.workKind == .staticImage {
-                        self.workKind = .dynamicVideo
+                    if studio.workKind == .staticImage {
+                        studio.workKind = .dynamicVideo
                     }
-                    self.exportIsError = false
-                    self.exportStatus = String(format: "已导入相册视频（%.1f 秒），可拖动截取起点后生成动态灯语包。", info.duration)
+                    studio.exportIsError = false
+                    studio.exportStatus = String(format: "已导入相册视频（%.1f 秒），可拖动截取起点后生成动态灯语包。", info.duration)
                     store.appendLog("灯语创作导入\(isRear ? "后灯" : "前灯")视频成功（\(String(format: "%.1f", info.duration))s）。")
                 }
             } catch {
                 await MainActor.run {
-                    self.exportIsError = true
-                    self.exportStatus = "导入相册视频失败：\(error.localizedDescription)"
+                    studio.exportIsError = true
+                    studio.exportStatus = "导入相册视频失败：\(error.localizedDescription)"
                     store.appendLog("灯语创作导入视频失败：\(error.localizedDescription)", isError: true)
                 }
             }
@@ -473,7 +554,7 @@ struct LightStudioView: View {
     }
 
     private func refreshVideoPreviewFrame(isRear: Bool, seconds: Double) {
-        let url = isRear ? rearConfig.videoURL : frontConfig.videoURL
+        let url = isRear ? studio.rearConfig.videoURL : studio.frontConfig.videoURL
         guard let url else { return }
         videoPreviewTask?.cancel()
         videoPreviewTask = Task {
@@ -485,14 +566,14 @@ struct LightStudioView: View {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 if isRear {
-                    if self.rearConfig.videoURL == url {
-                        self.rearConfig.videoPreviewBlackout = false
-                        self.rearConfig.videoPreviewFrame = frame
+                    if studio.rearConfig.videoURL == url {
+                        studio.rearConfig.videoPreviewBlackout = false
+                        studio.rearConfig.videoPreviewFrame = frame
                     }
                 } else {
-                    if self.frontConfig.videoURL == url {
-                        self.frontConfig.videoPreviewBlackout = false
-                        self.frontConfig.videoPreviewFrame = frame
+                    if studio.frontConfig.videoURL == url {
+                        studio.frontConfig.videoPreviewBlackout = false
+                        studio.frontConfig.videoPreviewFrame = frame
                     }
                 }
             }
@@ -500,7 +581,7 @@ struct LightStudioView: View {
     }
 
     private func refreshVideoPreviewFrameAtTimeline(isRear: Bool, elapsed: Double) {
-        let cfg = isRear ? rearConfig : frontConfig
+        let cfg = isRear ? studio.rearConfig : studio.frontConfig
         guard let url = cfg.videoURL else { return }
         guard let sampleSec = LightStudioVideoTimeline.sampleTime(
             start: cfg.videoStartTime,
@@ -509,9 +590,9 @@ struct LightStudioView: View {
             endBehavior: cfg.videoEndBehavior
         ) else {
             if isRear {
-                rearConfig.videoPreviewBlackout = true
+                studio.rearConfig.videoPreviewBlackout = true
             } else {
-                frontConfig.videoPreviewBlackout = true
+                studio.frontConfig.videoPreviewBlackout = true
             }
             return
         }
@@ -519,14 +600,14 @@ struct LightStudioView: View {
             let frame = LightStudioRenderer.extractVideoFrame(url: url, at: sampleSec)
             await MainActor.run {
                 if isRear {
-                    if self.rearConfig.videoURL == url {
-                        self.rearConfig.videoPreviewBlackout = false
-                        if let frame { self.rearConfig.videoPreviewFrame = frame }
+                    if studio.rearConfig.videoURL == url {
+                        studio.rearConfig.videoPreviewBlackout = false
+                        if let frame { studio.rearConfig.videoPreviewFrame = frame }
                     }
                 } else {
-                    if self.frontConfig.videoURL == url {
-                        self.frontConfig.videoPreviewBlackout = false
-                        if let frame { self.frontConfig.videoPreviewFrame = frame }
+                    if studio.frontConfig.videoURL == url {
+                        studio.frontConfig.videoPreviewBlackout = false
+                        if let frame { studio.frontConfig.videoPreviewFrame = frame }
                     }
                 }
             }
@@ -537,16 +618,16 @@ struct LightStudioView: View {
         guard !isExporting else { return }
         isExporting = true
         exportProgress = 0
-        exportIsError = false
-        exportStatus = "正在生成前后整套作品…"
-        readyPackage = nil
+        studio.exportIsError = false
+        studio.exportStatus = "正在生成前后整套作品…"
+        studio.readyPackage = nil
 
-        let name = workName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let kind = workKind
-        let dur = duration
-        let f = frontConfig
-        let r = rearConfig
-        let signature = currentDraftSignature
+        let name = studio.workName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind = studio.workKind
+        let dur = studio.duration
+        let f = studio.frontConfig
+        let r = studio.rearConfig
+        let signature = studio.currentDraftSignature
 
         Task {
             defer { isExporting = false }
@@ -560,50 +641,60 @@ struct LightStudioView: View {
                 ) { progress, msg in
                     Task { @MainActor in
                         self.exportProgress = progress
-                        self.exportStatus = msg
+                        self.studio.exportStatus = msg
                     }
                 }
-                if self.currentDraftSignature == signature {
-                    self.readyPackage = ReadyLightStudioPackage(
+                if studio.currentDraftSignature == signature {
+                    let shareDir = FileManager.default.temporaryDirectory.appendingPathComponent("LightStudioExports", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: shareDir, withIntermediateDirectories: true)
+                    let safeName = name.replacingOccurrences(of: "/", with: "_")
+                    let shareURL = shareDir.appendingPathComponent("\(safeName)-edited-light.zip")
+                    try? result.zipData.write(to: shareURL, options: .atomic)
+
+                    studio.readyPackage = ReadyLightStudioPackage(
                         zipData: result.zipData,
                         kind: kind,
                         singleSide: result.singleSide,
                         workName: name,
                         duration: dur,
-                        draftSignature: signature
+                        draftSignature: signature,
+                        localShareURL: FileManager.default.fileExists(atPath: shareURL.path) ? shareURL : nil
                     )
-                    self.exportIsError = false
-                    self.exportStatus = "整套作品包（\(kind.title)）已生成，连接车机热点后点击「扫码发送到车机」。"
+                    studio.exportIsError = false
+                    studio.exportStatus = "整套作品包（\(kind.title)）已生成，连接车机热点后点击「扫码发送到车机」或保存到文件。"
                 } else {
-                    self.readyPackage = nil
-                    self.exportIsError = false
-                    self.exportStatus = "导出期间编辑内容已变更，请重新生成最新灯语包。"
+                    studio.readyPackage = nil
+                    studio.exportIsError = false
+                    studio.exportStatus = "导出期间编辑内容已变更，请重新生成最新灯语包。"
                 }
                 store.appendLog("灯语创作打包完成：「\(name)」（\(kind.title)，\(result.zipData.count) 字节）")
             } catch {
-                exportIsError = true
-                exportStatus = error.localizedDescription
+                studio.exportIsError = true
+                studio.exportStatus = error.localizedDescription
                 store.appendLog("灯语创作导出失败：\(error.localizedDescription)", isError: true)
             }
         }
     }
 
     private func handleCarReceiveQR(_ rawCode: String) {
-        guard let pkg = activeReadyPackage else {
-            exportIsError = true
-            exportStatus = "灯语内容已修改，请先重新生成最新灯语包后再扫码发送。"
+        guard let pkg = studio.activeReadyPackage else {
+            studio.exportIsError = true
+            studio.exportStatus = "灯语内容已修改，请先重新生成最新灯语包后再扫码发送。"
             return
         }
         guard let endpoint = LightStudioReceiveEndpoint.parse(qrString: rawCode) else {
-            exportIsError = true
-            exportStatus = LightStudioExportError.invalidQR.localizedDescription
+            studio.exportIsError = true
+            studio.exportStatus = LightStudioExportError.invalidQR.localizedDescription
             store.appendLog("灯语发送扫码失败：不是有效的车机「接收手机剪辑」二维码。", isError: true)
             return
         }
+        sendPackage(pkg, to: endpoint)
+    }
 
+    private func sendPackage(_ pkg: ReadyLightStudioPackage, to endpoint: LightStudioReceiveEndpoint) {
         isTransferring = true
-        exportIsError = false
-        exportStatus = "已识别车机接收端 \(endpoint.host):\(endpoint.port)，正在校验…"
+        studio.exportIsError = false
+        studio.exportStatus = "已识别车机接收端 \(endpoint.host):\(endpoint.port)，正在校验…"
 
         Task {
             defer { isTransferring = false }
@@ -615,15 +706,15 @@ struct LightStudioView: View {
                     singleSide: pkg.singleSide
                 ) { stepText in
                     Task { @MainActor in
-                        self.exportStatus = stepText
+                        self.studio.exportStatus = stepText
                     }
                 }
-                exportIsError = false
-                exportStatus = msg
+                studio.exportIsError = false
+                studio.exportStatus = msg
                 store.appendLog("灯语创作发送成功：「\(pkg.workName)」（\(pkg.kind.title)）")
             } catch {
-                exportIsError = true
-                exportStatus = error.localizedDescription
+                studio.exportIsError = true
+                studio.exportStatus = error.localizedDescription
                 store.appendLog("灯语创作发送失败：\(error.localizedDescription)", isError: true)
             }
         }

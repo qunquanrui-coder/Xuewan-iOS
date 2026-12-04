@@ -132,7 +132,7 @@ actor MobileAPIClient {
                     let refreshed = try await refreshSession(refreshToken: cached.refreshToken)
                     MobileSecureKeychain.shared.saveAccountSession(refreshed)
                     return refreshed
-                } catch let error as MobileAPIError where error.httpStatus == 401 {
+                } catch let error as MobileAPIError where (400..<500).contains(error.httpStatus) {
                     // Fall through to re-authenticate with persisted install identity.
                 }
             }
@@ -151,7 +151,7 @@ actor MobileAPIClient {
             bearerToken: account.accessToken
         )
         guard let dict = raw as? [String: Any],
-              let vehicle = BoundVehicle.parse(from: dict)
+              let vehicle = BoundVehicle.parse(from: dict) ?? (dict["vehicle"] as? [String: Any]).flatMap({ BoundVehicle.parse(from: $0) })
         else {
             throw MobileAPIError(httpStatus: 200, code: "INVALID_RESPONSE", serverMessage: "车辆绑定返回数据格式错误")
         }
@@ -167,7 +167,7 @@ actor MobileAPIClient {
             body: nil,
             bearerToken: account.accessToken
         )
-        guard let list = raw as? [[String: Any]] else {
+        guard let list = MobileAPIEnvelope.extractObjectList(raw) else {
             throw MobileAPIError(httpStatus: 200, code: "INVALID_RESPONSE", serverMessage: "车辆列表数据格式错误")
         }
         return list.compactMap { BoundVehicle.parse(from: $0) }
@@ -269,7 +269,7 @@ actor MobileAPIClient {
         module: FeedbackModule,
         description: String,
         jpegImages: [Data]
-    ) async throws -> Int64 {
+    ) async throws -> String {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw MobileAPIError(httpStatus: 400, code: "EMPTY", serverMessage: "请填写问题描述或建议内容")
@@ -298,7 +298,7 @@ actor MobileAPIClient {
             guard let prep = prepRaw as? [String: Any],
                   let uploadURLStr = prep["upload_url"] as? String,
                   let uploadURL = URL(string: uploadURLStr),
-                  let imageId = prep["image_id"] as? String
+                  let imageId = MobileAPIEnvelope.extractIdentifier(prep["image_id"])
             else {
                 throw MobileAPIError(httpStatus: 200, code: "INVALID_PREPARE", serverMessage: "图片上传地址无效")
             }
@@ -306,6 +306,11 @@ actor MobileAPIClient {
             var putReq = URLRequest(url: uploadURL)
             putReq.httpMethod = "PUT"
             putReq.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            if let headers = prep["headers"] as? [String: Any] {
+                for (name, value) in headers {
+                    putReq.setValue("\(value)", forHTTPHeaderField: name)
+                }
+            }
             putReq.httpBody = imageData
 
             let (_, putResp) = try await session.data(for: putReq)
@@ -327,7 +332,7 @@ actor MobileAPIClient {
             bearerToken: account.accessToken
         )
         guard let submitDict = submitRaw as? [String: Any],
-              let feedbackId = (submitDict["id"] as? NSNumber)?.int64Value
+              let feedbackId = MobileAPIEnvelope.extractIdentifier(submitDict["id"] ?? submitDict["feedback_id"])
         else {
             throw MobileAPIError(httpStatus: 200, code: "INVALID_RESPONSE", serverMessage: "反馈提交回执格式无效")
         }
@@ -368,6 +373,41 @@ actor MobileAPIClient {
     }
 
     private func requestJSON(
+        method: String,
+        path: String,
+        body: [String: Any]?,
+        bearerToken: String?
+    ) async throws -> Any {
+        guard let bearerToken, !bearerToken.isEmpty else {
+            return try await performRequest(method: method, path: path, body: body, bearerToken: nil)
+        }
+        // Always prefer the most recently persisted access token (a previous call may have rotated it).
+        let latest = MobileSecureKeychain.shared.loadAccountSession()?.accessToken ?? bearerToken
+        do {
+            return try await performRequest(method: method, path: path, body: body, bearerToken: latest)
+        } catch let error as MobileAPIError where error.httpStatus == 401 {
+            // Token revoked server-side or device clock skew: refresh / re-authenticate once and retry.
+            let fresh = try await forceReauthenticate()
+            return try await performRequest(method: method, path: path, body: body, bearerToken: fresh.accessToken)
+        }
+    }
+
+    private func forceReauthenticate() async throws -> MobileAccountSession {
+        if let cached = MobileSecureKeychain.shared.loadAccountSession(), cached.isRefreshValid() {
+            do {
+                let refreshed = try await refreshSession(refreshToken: cached.refreshToken)
+                MobileSecureKeychain.shared.saveAccountSession(refreshed)
+                return refreshed
+            } catch let error as MobileAPIError where (400..<500).contains(error.httpStatus) {
+                // Refresh token rejected: fall through to device re-authentication.
+            }
+        }
+        let fresh = try await authenticateDevice()
+        MobileSecureKeychain.shared.saveAccountSession(fresh)
+        return fresh
+    }
+
+    private func performRequest(
         method: String,
         path: String,
         body: [String: Any]?,

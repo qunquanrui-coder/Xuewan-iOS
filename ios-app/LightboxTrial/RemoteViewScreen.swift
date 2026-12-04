@@ -17,6 +17,8 @@ struct RemoteViewScreen: View {
                         if let track = remote.remoteVideoTrack {
                             WebRTCVideoViewRepresentable(videoTrack: track)
                                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                                // Android 2.5.0: the second cabin camera arrives mirrored and is flipped back.
+                                .scaleEffect(x: RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: remote.activeCameraId) ? -1 : 1, y: 1)
                                 .clipShape(RoundedRectangle(cornerRadius: 14))
                         } else {
                             placeholderOverlay
@@ -55,8 +57,8 @@ struct RemoteViewScreen: View {
 
                     Picker("清晰度", selection: $remote.selectedQuality) {
                         Text("流畅").tag(0)
-                        Text("标清").tag(1)
-                        Text("高清").tag(2)
+                        Text("高清").tag(1)
+                        Text("超清").tag(2)
                     }
                     .pickerStyle(.segmented)
                     .disabled(remote.phase != .idle && !isErrorPhase)
@@ -159,7 +161,7 @@ struct RemoteViewScreen: View {
                 }
 
                 Section("通道说明") {
-                    Text("远程查看通过 api.xuewan.uk 官方 `/rtc-v2` 安全信令与车机直连/中继建立 WebRTC 会话，所有时长配额、清晰度与查看权限均由官方服务端与车机实时校验。")
+                    Text("远程查看通过 api.xuewan.uk 官方 `/rtc-v2` 安全信令与车机直连/中继建立 WebRTC 会话，所有时长配额、清晰度与查看权限均由官方服务端与车机实时校验。退出页面、切到后台或锁屏会自动结束查看，避免消耗每日时长。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

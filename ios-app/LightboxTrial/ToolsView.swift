@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct ToolsView: View {
     @ObservedObject var store: AppSessionStore
+    var onNavigate: ((AppDestination) -> Void)? = nil
     @State private var pickingAPK = false
     @State private var inspectingAPK = false
     @State private var apkError: String?
@@ -185,12 +186,8 @@ struct ToolsView: View {
             Task { @MainActor in
                 defer { inspectingAPK = false }
                 do {
-                    let fp = try await Task.detached(priority: .userInitiated) {
-                        try LocalInspection.fingerprint(url)
-                    }.value
-                    store.selectedAPKURL = url
-                    store.apkFingerprint = fp
-                    store.appendLog("已校验 APK：\(fp.name)（SHA-256 前 12 位 \(fp.sha256.prefix(12))）")
+                    let fp = try await store.importCustomAPKAsync(from: url)
+                    store.appendLog("已校验并导入 APK：\(fp.name)（SHA-256 前 12 位 \(fp.sha256.prefix(12))）")
                 } catch {
                     apkError = error.localizedDescription
                 }
@@ -216,9 +213,11 @@ struct ToolsView: View {
     }
 
     private func applyQRText(_ text: String, source: String) {
-        let parsed = QRPayload.parse(text)
-        store.lastQRPayload = parsed
         qrError = nil
-        store.appendLog("\(source)识别到\(parsed.redactedLogSummary)")
+        store.handleUniversalQRCode(text) { destination in
+            if destination != .tools {
+                onNavigate?(destination)
+            }
+        }
     }
 }

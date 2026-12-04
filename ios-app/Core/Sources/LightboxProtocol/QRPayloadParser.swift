@@ -120,7 +120,7 @@ enum QRPayload: Equatable, Sendable {
         }
         if !token.isEmpty { tokens.append(token) }
         for item in tokens {
-            let parts = item.split(separator: ":", maxSplits: 1)
+            let parts = item.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
             guard parts.count == 2 else { continue }
             result[String(parts[0]).uppercased()] = String(parts[1])
         }

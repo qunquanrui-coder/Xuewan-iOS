@@ -282,6 +282,39 @@ struct DashboardView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.teal)
                     .disabled(store.isSyncingVehicle)
+
+                    Button {
+                        store.fetchBoundVehiclesFromCloud()
+                    } label: {
+                        Label("云端恢复", systemImage: "icloud.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isSyncingVehicle)
+                }
+            }
+
+            if store.boundVehicles.count > 1 {
+                HStack {
+                    Text("已绑定车辆")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Menu {
+                        ForEach(store.boundVehicles) { vehicle in
+                            Button {
+                                store.selectBoundVehicle(vehicle)
+                            } label: {
+                                if vehicle.bindingId == store.boundVehicle?.bindingId {
+                                    Label(vehicle.vehicleName, systemImage: "checkmark")
+                                } else {
+                                    Text(vehicle.vehicleName)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("切换车辆（\(store.boundVehicles.count)）", systemImage: "arrow.left.arrow.right")
+                            .font(.caption.weight(.medium))
+                    }
                 }
             }
         }
@@ -300,7 +333,10 @@ struct DashboardView: View {
                     .foregroundStyle(store.connectedDeviceInfo == nil ? Color.secondary : Color.green)
             }
             if let info = store.connectedDeviceInfo {
-                Text("\(info.manufacturer) \(info.model) · Android \(info.androidVersion) · 当前目标 user \(store.selectedUserId)")
+                let targetLabel = store.selectedUserId == AppSessionStore.defaultUserSentinel
+                    ? "默认空间"
+                    : "user \(store.selectedUserId)"
+                Text("\(info.manufacturer) \(info.model) · Android \(info.androidVersion) · 当前目标 \(targetLabel)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {

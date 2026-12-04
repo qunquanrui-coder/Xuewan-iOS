@@ -180,10 +180,17 @@ enum OfficialOTAClient {
         hasher.update(data: header)
         var totalSize = Int64(header.count)
 
-        while let block = try handle.read(upToCount: 256 * 1024), !block.isEmpty {
+        while true {
             try Task.checkCancellation()
-            hasher.update(data: block)
-            totalSize += Int64(block.count)
+            let done: Bool = try autoreleasepool {
+                guard let block = try handle.read(upToCount: 256 * 1024), !block.isEmpty else {
+                    return true
+                }
+                hasher.update(data: block)
+                totalSize += Int64(block.count)
+                return false
+            }
+            if done { break }
         }
 
         guard totalSize == expectedSize else {

@@ -49,6 +49,8 @@ final class DeviceDiscovery: @unchecked Sendable {
             )
             guard result == 0 else { continue }
             let ip = String(cString: hostname)
+            // Skip link-local 169.254.x.x addresses during DHCP renewal.
+            if ip.hasPrefix("169.254.") { continue }
             let name = String(cString: current.pointee.ifa_name)
             if name == "en0" {
                 return ip
@@ -113,6 +115,7 @@ final class DeviceDiscovery: @unchecked Sendable {
             enqueue(gateway, source: .hotspotGateway, label: "常见热点网关")
         }
 
+        let priorityCount = ordered.count
         if fullSubnet, let localIP {
             let parts = localIP.split(separator: ".")
             if parts.count == 4 {
@@ -123,28 +126,60 @@ final class DeviceDiscovery: @unchecked Sendable {
             }
         }
 
-        let maxConcurrent = 24
-        await withTaskGroup(of: Void.self) { group in
+        let foundAny = await runProbeBatch(Array(ordered.prefix(fullSubnet ? ordered.count : priorityCount)), timeout: 0.85, onFound: onFound)
+
+        // Android 11–15 / Flyme Auto 2.5 SoftAP randomizes BOTH the /24 subnet and the gateway host octet
+        // (e.g. 192.168.213.109 rather than .1). If quick scan misses on .1/.2, fall through to /24 automatically.
+        if !fullSubnet, !foundAny, !Task.isCancelled, let localIP {
+            let parts = localIP.split(separator: ".")
+            if parts.count == 4 {
+                let prefix = "\(parts[0]).\(parts[1]).\(parts[2])"
+                var subnetRest: [(host: String, source: DiscoveredADBTarget.Source, label: String)] = []
+                for octet in 1...254 {
+                    let host = "\(prefix).\(octet)"
+                    guard host != localIP, !seen.contains(host) else { continue }
+                    seen.insert(host)
+                    subnetRest.append((host, .lanScan, "车机热点随机网关"))
+                }
+                _ = await runProbeBatch(subnetRest, timeout: 0.85, onFound: onFound)
+            }
+        }
+    }
+
+    private static func runProbeBatch(
+        _ candidates: [(host: String, source: DiscoveredADBTarget.Source, label: String)],
+        timeout: TimeInterval,
+        onFound: @escaping @Sendable (DiscoveredADBTarget) -> Void
+    ) async -> Bool {
+        let maxConcurrent = 32
+        var foundAny = false
+        await withTaskGroup(of: Bool.self) { group in
             var active = 0
-            for candidate in ordered {
+            for candidate in candidates {
                 if Task.isCancelled { break }
                 if active >= maxConcurrent {
-                    await group.next()
+                    if await group.next() == true { foundAny = true }
                     active -= 1
                 }
                 active += 1
                 group.addTask {
-                    if await Self.tcpPortOpen(host: candidate.host, port: 5555, timeout: 0.45) {
+                    if await Self.tcpPortOpen(host: candidate.host, port: 5555, timeout: timeout) {
                         onFound(DiscoveredADBTarget(
                             host: candidate.host,
                             port: 5555,
                             name: candidate.label,
                             source: candidate.source
                         ))
+                        return true
                     }
+                    return false
                 }
             }
+            for await hit in group {
+                if hit { foundAny = true }
+            }
         }
+        return foundAny
     }
 
     private static func tcpPortOpen(host: String, port: UInt16, timeout: TimeInterval) async -> Bool {

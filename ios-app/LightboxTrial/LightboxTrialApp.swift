@@ -60,6 +60,7 @@ struct LightboxTrialApp: App {
 private struct AdaptiveRootView: View {
     @ObservedObject var store: AppSessionStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedDestination: AppDestination? = .dashboard
     @State private var compactTab: AppDestination = .dashboard
@@ -102,9 +103,11 @@ private struct AdaptiveRootView: View {
                         .tabItem { Label("灯语远程", systemImage: "sparkles") }
                         .tag(AppDestination.remote)
 
-                    ToolsView(store: store)
-                        .tabItem { Label("工具日志", systemImage: "wrench.and.screwdriver") }
-                        .tag(AppDestination.tools)
+                    ToolsView(store: store) { dest in
+                        navigateCompact(to: dest)
+                    }
+                    .tabItem { Label("工具日志", systemImage: "wrench.and.screwdriver") }
+                    .tag(AppDestination.tools)
                 }
                 .sheet(isPresented: $showCarAppsSheet) {
                     NavigationStack {
@@ -139,12 +142,49 @@ private struct AdaptiveRootView: View {
             }
         }
         .onOpenURL { url in
-            if horizontalSizeClass == .regular {
-                selectedDestination = .installer
-            } else {
-                compactTab = .installer
+            store.handleIncomingURL(url) { destination in
+                navigate(to: destination)
             }
-            store.importCustomAPK(from: url)
+        }
+        .onChange(of: horizontalSizeClass) { newSizeClass in
+            if newSizeClass == .regular {
+                if showCarAppsSheet {
+                    showCarAppsSheet = false
+                    selectedDestination = .carApps
+                } else if showCarMarketSheet {
+                    showCarMarketSheet = false
+                    selectedDestination = .carMarket
+                } else if showCommunitySheet {
+                    showCommunitySheet = false
+                    selectedDestination = .community
+                } else if compactTab == .remote && store.remoteHubTab == 2 {
+                    selectedDestination = .lightStudio
+                } else if compactTab == .remote && store.remoteHubTab == 3 {
+                    selectedDestination = .vehicleInfo
+                } else {
+                    selectedDestination = compactTab
+                }
+            } else if let current = selectedDestination {
+                navigateCompact(to: current)
+            }
+        }
+        .onChange(of: scenePhase) { newPhase in
+            switch newPhase {
+            case .background:
+                store.handleAppBackgrounded()
+            case .active:
+                store.handleAppBecameActive()
+            default:
+                break
+            }
+        }
+    }
+
+    private func navigate(to destination: AppDestination) {
+        if horizontalSizeClass == .regular {
+            selectedDestination = destination
+        } else {
+            navigateCompact(to: destination)
         }
     }
 
@@ -201,7 +241,9 @@ private struct AdaptiveRootView: View {
                 CommunityServicesView(store: store)
             }
         case .tools:
-            ToolsView(store: store)
+            ToolsView(store: store) { dest in
+                selectedDestination = dest
+            }
         }
     }
 }

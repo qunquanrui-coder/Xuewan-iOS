@@ -52,6 +52,7 @@ final class AppSessionStore: ObservableObject {
     @Published var downloadingKind: OfficialCarPackageKind?
     @Published var downloadProgress: Double = 0
     @Published var downloadStatus: String?
+    @Published var downloadFailed = false
 
     // Target user-space & post-install config for Lynk & Co 900
     @Published var selectedUserId: Int = 12 {
@@ -75,6 +76,7 @@ final class AppSessionStore: ObservableObject {
     @Published var installProgress: Double = 0
     @Published var installStatus: String?
     @Published var installOutput: String?
+    @Published var installFailed = false
 
     @Published var probeResult: String?
     @Published var probeFailed = false
@@ -97,10 +99,12 @@ final class AppSessionStore: ObservableObject {
 
     // Phase 2: Vehicle Binding & Remote Hub state
     @Published var boundVehicle: BoundVehicle?
+    @Published var boundVehicles: [BoundVehicle] = []
     @Published var isSyncingVehicle = false
     @Published var vehicleBindingStatus: String?
     @Published var vehicleBindingError = false
     @Published var remoteHubTab: Int = 0
+    @Published var pendingLightStudioEndpoint: LightStudioReceiveEndpoint?
 
     // Phase 2: Car ADB App Manager & Maintenance state
     @Published var carThirdPartyApps: [CarInstalledApp] = []
@@ -119,6 +123,7 @@ final class AppSessionStore: ObservableObject {
 
     let vehicleControl = VehicleControlClient()
     let remoteView = RemoteViewClient()
+    let lightStudio = LightStudioDraftStore()
 
     private var identity: ADBKeyStore.Identity?
     private var loadingIdentity = false
@@ -129,6 +134,7 @@ final class AppSessionStore: ObservableObject {
     private var connectTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
     private var dashcamDownloadTask: Task<Void, Never>?
+    private var shouldReconnectControlOnForeground = false
     private let discovery = DeviceDiscovery()
 
     private static let timeFormatter: DateFormatter = {
@@ -142,6 +148,10 @@ final class AppSessionStore: ObservableObject {
         self.port = UserDefaults.standard.string(forKey: "last_adb_port") ?? "5555"
         self.localWiFiIP = DeviceDiscovery.currentWiFiIPv4()
         self.boundVehicle = MobileSecureKeychain.shared.loadBoundVehicle()
+        if let v = self.boundVehicle {
+            self.boundVehicles = [v]
+            self.vehicleControl.loadCachedTelemetry(for: v.bindingId)
+        }
         LocalInspection.ensureDocumentsFolderVisible()
         reloadCachedOfficialAPKs()
     }
@@ -295,6 +305,7 @@ final class AppSessionStore: ObservableObject {
         guard downloadingKind == nil else { return }
         downloadingKind = kind
         downloadProgress = 0
+        downloadFailed = false
         downloadStatus = "正在获取 \(kind.title) 官方下载地址…"
         otaError = nil
         UIApplication.shared.isIdleTimerDisabled = true
@@ -327,12 +338,15 @@ final class AppSessionStore: ObservableObject {
                 }
                 cachedOfficialAPKs[kind] = cached
                 downloadProgress = 1.0
+                downloadFailed = false
                 downloadStatus = "\(kind.title) v\(cached.versionName) 已下载并通过 SHA-256 校验，可离线推送安装。"
                 appendLog("官方包校验通过：\(kind.title) v\(cached.versionName) SHA-256 \(cached.sha256.prefix(12))…")
             } catch is CancellationError {
+                downloadFailed = false
                 downloadStatus = "已取消下载。"
                 appendLog("已取消下载 \(kind.title)。")
             } catch {
+                downloadFailed = true
                 otaError = error.localizedDescription
                 downloadStatus = "下载失败：\(error.localizedDescription)"
                 appendLog("下载 \(kind.title) 失败：\(error.localizedDescription)", isError: true)
@@ -511,19 +525,21 @@ final class AppSessionStore: ObservableObject {
 
     func installOfficialPackage(_ kind: OfficialCarPackageKind) {
         guard let cached = cachedOfficialAPKs[kind] else { return }
-        let userId: Int?
-        if selectedUserId == Self.defaultUserSentinel {
-            userId = nil
-        } else {
-            userId = selectedUserId
+        // Auto-align user space when switching between front (12) and rear (100) official packages,
+        // avoiding rear user 100 bleeding into subsequent front installs.
+        if kind == .lightboxRear && selectedUserId == 12 {
+            selectedUserId = kind.defaultTargetUserId
+        } else if (kind == .lightboxMax || kind == .lightboxWallpaper) && selectedUserId == 100 {
+            selectedUserId = kind.defaultTargetUserId
         }
-        let runPostSetup = (kind == .lightboxMax && enableLightboxPostSetup)
+        let userId: Int? = selectedUserId == Self.defaultUserSentinel ? nil : selectedUserId
+        let setupKind: OfficialCarPackageKind? = enableLightboxPostSetup ? kind : nil
         runInstall(
             fileURL: cached.fileURL,
             remoteFileName: "\(kind.rawValue)-\(cached.versionName).apk",
             displayName: "\(kind.title) v\(cached.versionName)",
             targetUserId: userId,
-            configureLightboxMax: runPostSetup
+            postSetupPackageKind: setupKind
         )
     }
 
@@ -535,7 +551,7 @@ final class AppSessionStore: ObservableObject {
             remoteFileName: url.lastPathComponent,
             displayName: url.lastPathComponent,
             targetUserId: userId,
-            configureLightboxMax: false
+            postSetupPackageKind: nil
         )
     }
 
@@ -670,7 +686,7 @@ final class AppSessionStore: ObservableObject {
         remoteFileName: String,
         displayName: String,
         targetUserId: Int?,
-        configureLightboxMax: Bool
+        postSetupPackageKind: OfficialCarPackageKind?
     ) {
         guard !isADBOperationBusy else {
             installStatus = "当前有正在执行的车机 ADB 任务，请等待完成后再安装。"
@@ -678,6 +694,7 @@ final class AppSessionStore: ObservableObject {
         }
         guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
         isInstalling = true
+        installFailed = false
         installProgress = 0
         installOutput = nil
         UIApplication.shared.isIdleTimerDisabled = true
@@ -703,7 +720,7 @@ final class AppSessionStore: ObservableObject {
                             from: fileURL,
                             remoteFileName: remoteFileName,
                             targetUserId: targetUserId,
-                            configureLightboxMax: configureLightboxMax,
+                            postSetupPackageKind: postSetupPackageKind,
                             onStatus: { [weak self] status in
                                 Task { @MainActor in
                                     self?.installStatus = status
@@ -738,9 +755,11 @@ final class AppSessionStore: ObservableObject {
                 self.installProgress = 1.0
                 self.installOutput = output.isEmpty ? "安装命令已返回（无输出）。" : output
                 let succeeded = output.localizedCaseInsensitiveContains("Success")
-                self.installStatus = succeeded ? "\(displayName) 安装完成。" : "安装命令已返回，请查看结果详情。"
+                self.installFailed = !succeeded
+                self.installStatus = succeeded ? "\(displayName) 安装完成。" : "安装未成功，请查看下方回执详情。"
                 self.appendLog("pm install 输出：\(self.installOutput ?? "")", isError: !succeeded)
             } catch {
+                self.installFailed = true
                 self.installStatus = "安装失败：\(error.localizedDescription)"
                 self.installOutput = error.localizedDescription
                 self.appendLog("APK 安装失败：\(error.localizedDescription)", isError: true)
@@ -748,7 +767,32 @@ final class AppSessionStore: ObservableObject {
         }
     }
 
-    // MARK: - Universal QR Router
+    // MARK: - Universal QR & Deep-Link Router
+
+    func handleIncomingURL(_ url: URL, onNavigate: ((AppDestination) -> Void)? = nil) {
+        if url.isFileURL {
+            onNavigate?(.installer)
+            importCustomAPK(from: url)
+            return
+        }
+        let raw = url.absoluteString
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        if scheme == "lightbox" {
+            if host == "connect" {
+                appendLog("通过系统深链打开车机安装页（lightbox://connect）。")
+                onNavigate?(.installer)
+                return
+            }
+            if host == "official-announcements" || host == "announcements" {
+                appendLog("通过系统深链打开官方公告页。")
+                refreshAnnouncements()
+                onNavigate?(.community)
+                return
+            }
+        }
+        handleUniversalQRCode(raw, onNavigate: onNavigate)
+    }
 
     func handleUniversalQRCode(_ rawCode: String, onNavigate: ((AppDestination) -> Void)? = nil) {
         if let pairing = VehiclePairingTicket.parse(qrString: rawCode) {
@@ -765,10 +809,38 @@ final class AppSessionStore: ObservableObject {
             refreshDashcamVideos()
             return
         }
+        if let studioEndpoint = LightStudioReceiveEndpoint.parse(qrString: rawCode) {
+            pendingLightStudioEndpoint = studioEndpoint
+            appendLog("识别到车机灯语接收二维码：\(studioEndpoint.host):\(studioEndpoint.port)")
+            onNavigate?(.lightStudio)
+            return
+        }
         let parsed = QRPayload.parse(rawCode)
         lastQRPayload = parsed
         appendLog("扫码识别到\(parsed.redactedLogSummary)")
         onNavigate?(.tools)
+    }
+
+    // MARK: - App Lifecycle (scenePhase)
+
+    func handleAppBackgrounded() {
+        if remoteView.isActive {
+            remoteView.stop(reason: "APP_BACKGROUND", sendBye: true)
+            appendLog("应用切入后台，已自动停止远程查看以节省时长并释放音频会话。")
+        }
+        if vehicleControl.phase.isReady || vehicleControl.phase == .waitingCar || vehicleControl.phase == .connecting {
+            shouldReconnectControlOnForeground = true
+            vehicleControl.disconnect(sendBye: true)
+            appendLog("应用切入后台，已安全挂起车控信令通道。")
+        }
+    }
+
+    func handleAppBecameActive() {
+        refreshNetworkInfo()
+        if shouldReconnectControlOnForeground, boundVehicle != nil, vehicleControl.phase == .idle {
+            shouldReconnectControlOnForeground = false
+            connectVehicleControl()
+        }
     }
 
     // MARK: - Dashcam LAN Video Downloader
@@ -878,11 +950,15 @@ final class AppSessionStore: ObservableObject {
                 self.dashcamError = nil
                 self.appendLog("行车记录仪视频已保存到系统相册：\(video.name)")
             } catch is CancellationError {
-                self.dashcamStatus = "已取消视频下载。"
+                if self.dashcamEndpoint == endpoint {
+                    self.dashcamStatus = "已取消视频下载。"
+                }
                 self.appendLog("已取消下载记录仪视频：\(video.name)")
             } catch {
-                self.dashcamError = error.localizedDescription
-                self.dashcamStatus = "下载或保存失败：\(error.localizedDescription)"
+                if self.dashcamEndpoint == endpoint {
+                    self.dashcamError = error.localizedDescription
+                    self.dashcamStatus = "下载或保存失败：\(error.localizedDescription)"
+                }
                 self.appendLog("记录仪视频保存失败：\(error.localizedDescription)", isError: true)
             }
         }
@@ -991,8 +1067,57 @@ final class AppSessionStore: ObservableObject {
         }
     }
 
+    func fetchBoundVehiclesFromCloud() {
+        guard !isSyncingVehicle else { return }
+        isSyncingVehicle = true
+        vehicleBindingError = false
+        vehicleBindingStatus = "正在从云端同步本机已绑定车辆…"
+
+        Task {
+            defer { isSyncingVehicle = false }
+            do {
+                let list = try await MobileAPIClient.shared.fetchBoundVehicles()
+                self.boundVehicles = list
+                if list.isEmpty {
+                    self.vehicleBindingStatus = "云端暂无与本手机绑定的车辆，请扫描车机绑定二维码。"
+                    self.appendLog("云端车辆列表为空。")
+                    return
+                }
+                if let current = self.boundVehicle,
+                   let matched = list.first(where: { $0.bindingId == current.bindingId }) {
+                    self.boundVehicle = matched
+                    MobileSecureKeychain.shared.saveBoundVehicle(matched)
+                    self.vehicleBindingStatus = "已同步 \(list.count) 台车辆，当前：\(matched.vehicleName)。"
+                } else if let first = list.first {
+                    self.selectBoundVehicle(first)
+                    self.vehicleBindingStatus = "已从云端恢复绑定车辆：\(first.vehicleName)（共 \(list.count) 台）。"
+                }
+                self.appendLog("云端车辆列表同步完成：共 \(list.count) 台。")
+            } catch {
+                self.vehicleBindingError = true
+                self.vehicleBindingStatus = "拉取绑定车辆失败：\(error.localizedDescription)"
+                self.appendLog("拉取绑定车辆失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    func selectBoundVehicle(_ vehicle: BoundVehicle) {
+        let previousId = boundVehicle?.bindingId
+        if previousId != vehicle.bindingId {
+            resetBoundVehicleSessions(reason: "SWITCH_VEHICLE")
+        }
+        boundVehicle = vehicle
+        MobileSecureKeychain.shared.saveBoundVehicle(vehicle)
+        if !boundVehicles.contains(where: { $0.bindingId == vehicle.bindingId }) {
+            boundVehicles.append(vehicle)
+        }
+        vehicleControl.loadCachedTelemetry(for: vehicle.bindingId)
+        appendLog("已切换当前车辆：\(vehicle.vehicleName)")
+    }
+
     func connectVehicleControl() {
         guard let vehicle = boundVehicle else { return }
+        vehicleControl.loadCachedTelemetry(for: vehicle.bindingId)
         vehicleControl.connect(bindingId: vehicle.bindingId) { [weak self] msg, isErr in
             self?.appendLog(msg, isError: isErr)
         }
@@ -1000,8 +1125,37 @@ final class AppSessionStore: ObservableObject {
 
     func startRemoteView() {
         guard let vehicle = boundVehicle else { return }
+        // Match Android v2.0.15: release the control WebSocket before starting remote view to avoid head-unit contention.
+        if vehicleControl.phase != .idle {
+            vehicleControl.disconnect(sendBye: true)
+            appendLog("启动远程查看前已自动释放车控信令通道。")
+        }
         remoteView.start(bindingId: vehicle.bindingId, quality: remoteView.selectedQuality) { [weak self] msg, isErr in
             self?.appendLog(msg, isError: isErr)
+        }
+    }
+
+    func clearCarAppData(_ app: CarInstalledApp) {
+        guard !isADBOperationBusy else {
+            carMaintenanceNote = "当前有其他 ADB 任务进行中，请稍候再试。"
+            return
+        }
+        guard let targetEndpoint = endpoint ?? activeConnection?.endpoint else { return }
+        let userId = selectedUserId == Self.defaultUserSentinel ? 12 : selectedUserId
+        isRefreshingCarApps = true
+        carMaintenanceNote = "正在清除 user \(userId) 中 \(app.packageName) 的应用数据…"
+
+        Task {
+            defer { isRefreshingCarApps = false }
+            do {
+                let conn = try await ensureActiveConnection(for: targetEndpoint)
+                let out = try await conn.clearThirdPartyPackageData(app.packageName, userId: userId)
+                self.carMaintenanceNote = "清除数据（\(app.packageName)）：\(out.isEmpty ? "已完成" : out)"
+                self.appendLog("清除数据 \(app.packageName)（user \(userId)）：\(out)")
+            } catch {
+                self.carMaintenanceNote = "清除数据失败：\(error.localizedDescription)"
+                self.appendLog("清除数据失败：\(error.localizedDescription)", isError: true)
+            }
         }
     }
 
