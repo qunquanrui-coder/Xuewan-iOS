@@ -116,8 +116,8 @@ actor MobileAPIClient {
 
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 35
         return URLSession(configuration: config)
     }()
 
@@ -427,14 +427,38 @@ actor MobileAPIClient {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
             }
 
-            do {
-                let (data, response) = try await session.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                return try MobileAPIEnvelope.unwrapData(from: data, httpStatus: status)
-            } catch let apiError as MobileAPIError {
-                throw apiError
-            } catch {
-                lastError = error
+            for attempt in 0..<2 {
+                do {
+                    let (data, response) = try await session.data(for: request)
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                    return try MobileAPIEnvelope.unwrapData(from: data, httpStatus: status)
+                } catch let apiError as MobileAPIError {
+                    throw apiError
+                } catch {
+                    let nsError = error as NSError
+                    let isTransientTimeout = nsError.domain == NSURLErrorDomain
+                        && (nsError.code == NSURLErrorTimedOut || nsError.code == NSURLErrorNetworkConnectionLost)
+                    if attempt == 0 && isTransientTimeout {
+                        try? await Task.sleep(nanoseconds: 600_000_000)
+                        continue
+                    }
+                    if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorTimedOut {
+                        lastError = MobileAPIError(
+                            httpStatus: -1,
+                            code: "TIMEOUT",
+                            serverMessage: "连接云端超时（若手机正连着无外网的车机热点，请切回 5G 或家庭 Wi-Fi 后重试）"
+                        )
+                    } else if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorNotConnectedToInternet {
+                        lastError = MobileAPIError(
+                            httpStatus: -1,
+                            code: "OFFLINE",
+                            serverMessage: "当前无可用外网连接，请检查 5G 或 Wi-Fi 网络后重试"
+                        )
+                    } else {
+                        lastError = error
+                    }
+                    break
+                }
             }
         }
         throw lastError ?? MobileAPIError(httpStatus: -1, code: "NETWORK", serverMessage: "网络暂时不可用")

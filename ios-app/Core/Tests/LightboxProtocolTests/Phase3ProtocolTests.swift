@@ -331,4 +331,59 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-12.400000000000002", maxDecimals: 1, unit: "°C"), "-12.4°C")
         XCTAssertEqual(VehicleTelemetrySnapshot.formatCleanNumber("-0.000000000000001", maxDecimals: 2, unit: "A"), "0 A")
     }
+
+    func testVehicleTelemetryOwnerTieringAndJunkFiltering() {
+        let flat: [String: String] = [
+            "battery.available": "true",
+            "battery.high_voltage.display_soc_pct": "69",
+            "battery.high_voltage.cell_max_v": "3.949",
+            "battery.high_voltage.insulation_kohm": "59998",
+            "battery.high_voltage.charge_limit_kw": "108",
+            "battery.low_voltage.voltage_v": "14.2",
+            "powertrain.available": "true",
+            "powertrain.range.ev_km": "145.6",
+            "powertrain.range.fuel_km": "520",
+            "powertrain.fuel.remaining_l": "38.5",
+            "trip.available": "true",
+            "trip.total_distance_km": "12680",
+            "driving.available": "true",
+            "driving.drive_mode": "hybrid",
+            // Invalid / sentinel / junk values that MUST be filtered out
+            "climate.cabin_temp_c": "-999",
+            "climate.sensor_fault": "false",
+            "climate.updated_at": "1796300000",
+            "climate.raw_code": "unknown",
+            "tires.available": "true",
+            "tires.fl.pressure_kpa": "250",
+            "tires.fr.pressure_kpa": "0",
+            "thermal.coolant_temp_c": "42.5"
+        ]
+        let snap = VehicleTelemetrySnapshot.parse(from: flat)
+        XCTAssertEqual(snap.availableSectionCount, 5)
+        XCTAssertEqual(snap.batteryPercent, "69%")
+        XCTAssertEqual(snap.evRangeKm, "145.6 km")
+        XCTAssertEqual(snap.fuelRangeKm, "520 km")
+        // Auto-computed combined range = 145.6 + 520 = 665.6 km
+        XCTAssertEqual(snap.totalRangeKm, "665.6 km")
+        XCTAssertEqual(snap.fuelLevel, "38.5 L")
+        XCTAssertEqual(snap.odometerKm, "12680 km")
+        XCTAssertEqual(snap.driveMode, "智能混动")
+        XCTAssertEqual(snap.lowVoltageV, "14.2 V")
+        XCTAssertNil(snap.cabinTemp) // -999 sentinel rejected
+
+        // Verify engineering params (cell_max_v, insulation_kohm, charge_limit_kw, thermal) moved OUT of primarySections
+        let primaryKeys = Set(snap.primarySections.flatMap { $0.metrics.map(\.rawKey) })
+        let engKeys = Set(snap.engineeringSections.flatMap { $0.metrics.map(\.rawKey) })
+        XCTAssertFalse(primaryKeys.contains("battery.high_voltage.cell_max_v"))
+        XCTAssertFalse(primaryKeys.contains("battery.high_voltage.insulation_kohm"))
+        XCTAssertFalse(primaryKeys.contains("thermal.coolant_temp_c"))
+        XCTAssertFalse(primaryKeys.contains("climate.sensor_fault"))
+        XCTAssertFalse(primaryKeys.contains("climate.updated_at"))
+        XCTAssertFalse(primaryKeys.contains("climate.raw_code"))
+        XCTAssertFalse(primaryKeys.contains("tires.fl.pressure_kpa")) // Not duplicated when tire diagram is present
+
+        XCTAssertTrue(engKeys.contains("battery.high_voltage.cell_max_v"))
+        XCTAssertTrue(engKeys.contains("battery.high_voltage.insulation_kohm"))
+        XCTAssertTrue(engKeys.contains("thermal.coolant_temp_c"))
+    }
 }

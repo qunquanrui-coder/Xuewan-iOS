@@ -548,7 +548,7 @@ public enum ControlProtocolCodec {
         return fallback?.value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public static func flattenState(_ raw: Any?, maxDepth: Int = 4) -> [String: String] {
+    public static func flattenState(_ raw: Any?, maxDepth: Int = 6) -> [String: String] {
         guard let dict = raw as? [String: Any] else { return [:] }
         var output: [String: String] = [:]
         func walk(_ obj: [String: Any], prefix: String, depth: Int) {

@@ -472,11 +472,13 @@ final class VehicleControlClient: ObservableObject {
                 lastFeedback = msg.isEmpty ? "\(label)已确认执行。" : msg
                 lastFeedbackIsError = false
                 onLog?("车机回执成功：\(lastFeedback ?? "")", false)
-                handleControlAckChaining(capability: ackCapability, action: ackAction, latestFlat: flat)
+                handleControlAckChaining(capability: ackCapability, action: ackAction, ok: true, latestFlat: flat)
             } else {
                 lastFeedback = msg.isEmpty ? "\(label)被车机拒绝（请检查授权、P 挡与车速）。" : msg
                 lastFeedbackIsError = true
                 onLog?("车机拒绝指令：\(lastFeedback ?? "")", true)
+                // Even if lights.status or wallpaper.status is declined, never block fetching vehicle_info.status.
+                handleControlAckChaining(capability: ackCapability, action: ackAction, ok: false, latestFlat: flat)
             }
 
         case "authfail":
@@ -580,9 +582,9 @@ final class VehicleControlClient: ObservableObject {
         }
     }
 
-    /// Mirrors Android `Q3/p.java:368-385`: chain `lights.library.catalog` -> `lights.status` -> `vehicle_info.status`,
-    /// and retry `vehicle_info.status` up to 3 times at 1.2s intervals if sensor namespaces are still warming up.
-    private func handleControlAckChaining(capability: String?, action: String?, latestFlat: [String: String]) {
+    /// Chains `lights.library.catalog` -> `lights.status` -> `vehicle_info.status` -> `wallpaper.status`,
+    /// and retries `vehicle_info.status` up to 3 times at 1.4s intervals while CAN-bus sensors are warming up.
+    private func handleControlAckChaining(capability: String?, action: String?, ok: Bool, latestFlat: [String: String]) {
         guard let capability, let action else { return }
         let attemptId = activeAttemptId
         if capability == "lights.library" && action == "catalog" {
@@ -596,31 +598,45 @@ final class VehicleControlClient: ObservableObject {
                 }
             }
         } else if capability == "lights" && action == "status" {
-            if capabilities.supports(capability: "wallpaper", action: "status") {
-                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
-                    self?.refreshWallpaperStatus()
-                }
-            } else if capabilities.supports(capability: "vehicle_info", action: "status") {
-                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
-                    self?.requestVehicleInfoStatus()
-                }
-            }
-        } else if capability == "wallpaper" && action == "status" {
+            // Prioritize vehicle_info.status immediately after lights.status so wallpaper failures never block telemetry.
             if capabilities.supports(capability: "vehicle_info", action: "status") {
                 scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
                     self?.requestVehicleInfoStatus()
                 }
-            }
-        } else if capability == "vehicle_info" && action == "status" {
-            if VehicleTelemetrySnapshot.hasAnyOfficialSectionAvailable(in: latestFlat)
-                || vehicleTelemetry.hasOfficialAvailability {
-                vehicleInfoRetryCount = 0
-            } else if vehicleInfoRetryCount < 3 {
-                vehicleInfoRetryCount += 1
-                scheduleFollowUp(delayNs: 1_200_000_000, attemptId: attemptId) { [weak self] in
-                    self?.sendControl(capability: "vehicle_info", action: "status", args: [:], label: "重试读取车辆实时信息")
+            } else if ok && capabilities.supports(capability: "wallpaper", action: "status") {
+                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
+                    self?.refreshWallpaperStatus()
                 }
             }
+        } else if capability == "vehicle_info" && action == "status" {
+            let latestCount = VehicleTelemetrySnapshot.officialAvailableSectionCount(in: latestFlat)
+            let totalCount = max(latestCount, vehicleTelemetry.availableSectionCount)
+            let hasCoreDrivingOrRange = vehicleTelemetry.odometerKm != nil
+                || vehicleTelemetry.evRangeKm != nil
+                || vehicleTelemetry.totalRangeKm != nil
+                || vehicleTelemetry.fuelLevel != nil
+            if ok && totalCount >= 3 && hasCoreDrivingOrRange {
+                vehicleInfoRetryCount = 0
+                if capabilities.supports(capability: "wallpaper", action: "status") {
+                    scheduleFollowUp(delayNs: 150_000_000, attemptId: attemptId) { [weak self] in
+                        self?.refreshWallpaperStatus()
+                    }
+                }
+            } else if vehicleInfoRetryCount < 3 {
+                vehicleInfoRetryCount += 1
+                scheduleFollowUp(delayNs: 1_400_000_000, attemptId: attemptId) { [weak self] in
+                    self?.sendControl(capability: "vehicle_info", action: "status", args: [:], label: "补充读取车辆实时信息")
+                }
+            } else {
+                vehicleInfoRetryCount = 0
+            }
         }
+    }
+
+    var formattedRawTelemetryForDebug: String {
+        vehicleState
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key) = \($0.value)" }
+            .joined(separator: "\n")
     }
 }

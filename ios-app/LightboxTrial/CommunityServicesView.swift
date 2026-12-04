@@ -16,6 +16,8 @@ struct CommunityServicesView: View {
     @State private var feedbackStatus: String?
     @State private var feedbackIsError = false
 
+    @State private var lastAutoRefreshAt: Date?
+
     var body: some View {
         VStack(spacing: 0) {
             Picker("社区与服务", selection: $selectedSection) {
@@ -38,6 +40,10 @@ struct CommunityServicesView: View {
         }
         .navigationTitle("公告与车机服务")
         .onAppear {
+            let now = Date()
+            let canAutoRefresh = lastAutoRefreshAt.map { now.timeIntervalSince($0) > 30 } ?? true
+            guard canAutoRefresh else { return }
+            lastAutoRefreshAt = now
             if store.announcements.isEmpty {
                 store.refreshAnnouncements()
             }

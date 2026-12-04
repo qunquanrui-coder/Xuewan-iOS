@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct VehicleInfoView: View {
     @ObservedObject var store: AppSessionStore
@@ -6,6 +7,8 @@ struct VehicleInfoView: View {
 
     @State private var searchText = ""
     @State private var autoRefreshEnabled = false
+    @State private var showEngineeringSection = false
+    @State private var copiedRawHint = false
 
     private static let timeFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -20,9 +23,14 @@ struct VehicleInfoView: View {
         return f
     }()
 
-    private var filteredSections: [VehicleTelemetrySection] {
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var displayedPrimarySections: [VehicleTelemetrySection] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return control.vehicleTelemetry.sections }
+        guard !q.isEmpty else { return control.vehicleTelemetry.primarySections }
+        // When searching, search across all cleaned sections (both everyday & engineering)
         return control.vehicleTelemetry.sections.compactMap { section in
             if section.title.localizedCaseInsensitiveContains(q) {
                 return section
@@ -37,13 +45,17 @@ struct VehicleInfoView: View {
         }
     }
 
+    private var engineeringMetricCount: Int {
+        control.vehicleTelemetry.engineeringSections.reduce(0) { $0 + $1.metrics.count }
+    }
+
     var body: some View {
         List {
             if let vehicle = store.boundVehicle {
                 statusHeaderSection(vehicle: vehicle)
 
                 if !control.vehicleTelemetry.isEmpty {
-                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if !isSearching {
                         heroHighlightsSection(snapshot: control.vehicleTelemetry)
 
                         if control.vehicleTelemetry.tires.contains(where: \.hasData) {
@@ -51,29 +63,57 @@ struct VehicleInfoView: View {
                         }
                     }
 
-                    ForEach(filteredSections) { section in
+                    ForEach(displayedPrimarySections) { section in
                         Section {
                             ForEach(section.metrics) { metric in
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text(metric.label)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Text(metric.value)
-                                        .font(.subheadline.monospacedDigit().weight(.medium))
-                                        .multilineTextAlignment(.trailing)
-                                }
+                                metricRow(metric)
                             }
                         } header: {
                             Label(section.title, systemImage: section.systemImage)
+                        }
+                    }
+
+                    if !isSearching && (!control.vehicleTelemetry.engineeringSections.isEmpty || !control.vehicleState.isEmpty) {
+                        Section {
+                            DisclosureGroup(
+                                "更多专业 / 工程参数（\(engineeringMetricCount) 项）",
+                                isExpanded: $showEngineeringSection
+                            ) {
+                                ForEach(control.vehicleTelemetry.engineeringSections) { section in
+                                    Text(section.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.teal)
+                                        .padding(.top, 6)
+                                    ForEach(section.metrics) { metric in
+                                        metricRow(metric)
+                                    }
+                                }
+
+                                if !control.vehicleState.isEmpty {
+                                    Button {
+                                        UIPasteboard.general.string = control.formattedRawTelemetryForDebug
+                                        copiedRawHint = true
+                                    } label: {
+                                        Label(
+                                            copiedRawHint ? "已复制原始车况字段（可直接粘贴反馈）" : "复制原始车况字段（排障用）",
+                                            systemImage: copiedRawHint ? "checkmark.circle.fill" : "doc.on.doc"
+                                        )
+                                        .font(.caption)
+                                    }
+                                    .padding(.top, 6)
+                                }
+                            }
+                            .font(.subheadline)
+                        } footer: {
+                            Text("已自动隐藏无效/未初始化传感器参数，并将电芯电压、绝缘阻值、热管理等维修工程项收起在此处。")
                         }
                     }
                 } else {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(control.phase.isReady
-                                 ? "车控通道已连上，正在等待车机回报里程、电量、胎压等实时数据…"
-                                 : "点击上方「读取 / 刷新车辆信息」即可连接车机实时获取电量、续航、总里程、四轮胎压、车内外温度与空悬状态。")
+                                 ? "车控通道已连上，正在等待车机回报电量、续航、油量、里程与胎压等实时数据…"
+                                 : "点击上方「连接并读取车辆信息」即可获取电量、纯电/综合续航、剩余油量、累计里程、四轮胎压与空调状态。")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -85,7 +125,7 @@ struct VehicleInfoView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("尚未绑定车辆", systemImage: "car.badge.gearshape")
                             .font(.headline)
-                        Text("请先在「首页」扫描车机 LIGHTBOX MAX 中的绑定二维码，绑定后即可远程查看车辆里程、电量、胎压与空调状态。")
+                        Text("请先在「首页」扫描车机 LIGHTBOX MAX 中的绑定二维码，绑定后即可远程查看车辆续航、油量、里程、电量与胎压状态。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -94,8 +134,9 @@ struct VehicleInfoView: View {
             }
         }
         .navigationTitle("车辆信息")
-        .searchable(text: $searchText, prompt: "搜索指标，如 电压、电量、胎压、里程")
+        .searchable(text: $searchText, prompt: "搜索指标，如 续航、油量、里程、胎压")
         .onAppear {
+            copiedRawHint = false
             if let vehicle = store.boundVehicle {
                 control.loadCachedTelemetry(for: vehicle.bindingId)
                 if control.phase == .idle {
@@ -117,6 +158,18 @@ struct VehicleInfoView: View {
                     control.requestVehicleInfoStatus()
                 }
             }
+        }
+    }
+
+    private func metricRow(_ metric: VehicleTelemetryMetric) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(metric.label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(metric.value)
+                .font(.subheadline.monospacedDigit().weight(.medium))
+                .multilineTextAlignment(.trailing)
         }
     }
 
@@ -196,9 +249,9 @@ struct VehicleInfoView: View {
             Toggle("页面打开时每 15 秒自动刷新车况", isOn: $autoRefreshEnabled)
                 .font(.caption)
         } header: {
-            Text("实时车辆遥测（vehicle_info）")
+            Text("实时车辆状态")
         } footer: {
-            Text("通过官方 /rtc-v2 安全信令向车机 LIGHTBOX MAX 请求实时车况；具体显示项取决于车机版本与当前车况传感器状态。")
+            Text("默认仅展示车主日常关注的核心指标，自动过滤无效占位参数。如刚上车或车机刚唤醒，可稍等 2 秒再点一次刷新。")
         }
     }
 
@@ -240,12 +293,12 @@ struct VehicleInfoView: View {
     // MARK: - Four-Wheel Visual Car Diagram
 
     private func tirePressureSection(tires: [VehicleTireReading]) -> some View {
-        let fl = tires.first(where: { $0.id == "front_left" }) ?? tires.first
-        let fr = tires.first(where: { $0.id == "front_right" }) ?? (tires.count > 1 ? tires[1] : nil)
-        let rl = tires.first(where: { $0.id == "rear_left" }) ?? (tires.count > 2 ? tires[2] : nil)
-        let rr = tires.first(where: { $0.id == "rear_right" }) ?? (tires.count > 3 ? tires[3] : nil)
+        let fl = tires.first(where: { $0.id == "fl" }) ?? tires.first
+        let fr = tires.first(where: { $0.id == "fr" }) ?? (tires.count > 1 ? tires[1] : nil)
+        let rl = tires.first(where: { $0.id == "rl" }) ?? (tires.count > 2 ? tires[2] : nil)
+        let rr = tires.first(where: { $0.id == "rr" }) ?? (tires.count > 3 ? tires[3] : nil)
 
-        return Section("四轮胎压与胎温图示") {
+        return Section("四轮胎压与胎温") {
             VStack(spacing: 12) {
                 HStack(alignment: .center, spacing: 10) {
                     VStack(spacing: 14) {
@@ -254,7 +307,6 @@ struct VehicleInfoView: View {
                     }
                     .frame(maxWidth: .infinity)
 
-                    // Top-down Lynk & Co 900 silhouette
                     VStack(spacing: 4) {
                         Text("↑ 车头")
                             .font(.caption2.weight(.medium))
@@ -344,22 +396,31 @@ struct VehicleInfoView: View {
     private func buildHeroCards(_ s: VehicleTelemetrySnapshot) -> [HeroMetricCard] {
         var list: [HeroMetricCard] = []
         if let v = s.batteryPercent {
-            list.append(.init(id: "soc", title: "剩余电量", value: v, icon: "battery.100.bolt", accent: .green))
+            list.append(.init(id: "soc", title: "表显电量", value: v, icon: "battery.100.bolt", accent: .green))
         }
         if let v = s.evRangeKm {
             list.append(.init(id: "ev_range", title: "纯电续航", value: v, icon: "bolt.car.fill", accent: .teal))
+        }
+        if let v = s.fuelRangeKm {
+            list.append(.init(id: "fuel_range", title: "燃油续航", value: v, icon: "fuelpump.circle.fill", accent: .orange))
         }
         if let v = s.totalRangeKm {
             list.append(.init(id: "total_range", title: "综合续航", value: v, icon: "map.fill", accent: .blue))
         }
         if let v = s.fuelLevel {
-            list.append(.init(id: "fuel", title: "燃油液位", value: v, icon: "fuelpump.fill", accent: .orange))
+            list.append(.init(id: "fuel", title: "剩余油量", value: v, icon: "fuelpump.fill", accent: .orange))
         }
         if let v = s.odometerKm {
-            list.append(.init(id: "odo", title: "总里程", value: v, icon: "speedometer", accent: .indigo))
+            list.append(.init(id: "odo", title: "累计里程", value: v, icon: "speedometer", accent: .indigo))
+        }
+        if let v = s.chargingState {
+            list.append(.init(id: "charge", title: "充电状态", value: v, icon: "bolt.fill", accent: .green))
         }
         if let v = s.gear {
-            list.append(.init(id: "gear", title: "当前档位", value: v, icon: "gearshape.2.fill", accent: .purple))
+            list.append(.init(id: "gear", title: "当前挡位", value: v, icon: "gearshape.2.fill", accent: .purple))
+        }
+        if let v = s.driveMode {
+            list.append(.init(id: "drive_mode", title: "驾驶模式", value: v, icon: "steeringwheel", accent: .blue))
         }
         if let v = s.cabinTemp {
             list.append(.init(id: "cabin", title: "车内温度", value: v, icon: "thermometer.medium", accent: .cyan))
@@ -369,6 +430,9 @@ struct VehicleInfoView: View {
         }
         if let v = s.suspensionHeight {
             list.append(.init(id: "susp", title: "空气悬架", value: v, icon: "arrow.up.and.down.circle", accent: .pink))
+        }
+        if let v = s.lowVoltageV {
+            list.append(.init(id: "lv", title: "12V 小电瓶", value: v, icon: "car.battery", accent: .yellow))
         }
         return list
     }
