@@ -13,18 +13,27 @@
       "bundleIdentifier": "com.qunquanrui.xuewantrial",
       "developerName": "Xuewan-iOS (Authorized Port)",
       "subtitle": "领克 900 车机安装 · 记录仪 · 远程查看喊话 · 灯语创作",
-      "version": "0.7.0",
-      "buildVersion": "17",
-      "versionDate": "2026-12-04T03:04:52Z",
-      "versionDescription": "v0.7.0 全量能力大满贯版：\n• 补全灯语暂停/恢复、凝视/场景控制、车机壁纸状态查询与远程记录仪启停\n• 新增内置「车机应用市场」（汽水音乐/TVBox/车鱼视听/浏览器等多包名渠道）\n• 灯语创作工作室新增相册视频裁剪转 30fps 动态灯语 MP4\n• 公告页升级支持「全部社区动态 / 官方公告」切换浏览",
-      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.7.0/LightboxTrial-unsigned.ipa",
+      "version": "0.7.1",
+      "buildVersion": "18",
+      "versionDate": "2026-12-04T04:20:53Z",
+      "versionDescription": "v0.7.1 全链路状态与安全加固版：\n• 换绑新车自动断开并清空旧车远程通道与数据，发指令前核对车辆归属\n• 应用市场等待 APK 校验完成后才报成功，失败清空旧待装文件、导入期禁装\n• 加固 ADB 握手取消写回、远端大小校验与卸载退出码复查\n• 修复记录仪切端点串用与车控迟到回执误匹配\n• 灯语视频裁剪统一预览与导出时间线，支持定格尾帧/循环/截断黑屏",
+      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.7.1/LightboxTrial-unsigned.ipa",
       "localizedDescription": "面向领克 900（Flyme Auto 2.5）的原生 SwiftUI iOS 客户端（兼容 iOS 16.0+ 普通 iPhone 与 iPhone Duo 自适应分栏）：\n\n• 车机安装与多屏管理：官方车机包 OTA 下载与 SHA-256 校验、热点自动发现、经典 ADB TCP RSA-2048 认证、多屏空间（user 12/13/100）流式安装、一键彻底卸载清残留、悬浮窗与 HUD 无障碍权限体检。\n• 行车记录仪热点直连：扫码直连（禁用蜂窝回退）、在线预览与一键保存到系统相册。\n• 远程灯语、远程查看与喊话（WebRTC）：已授权灯语库控制、实时多镜头远程查看与麦克风双向喊话（reoffer + mobile_mic）。\n• 灯语创作工作室（LightStudio）：领克 900 前灯 364×28 / 后灯 246×8 实时像素画布，静态 PNG 与动态 MP4 打包扫码直传车机。\n• 官方公告、行人停留预警与带图意见反馈。\n\n提示：在全能签 / 轻松签 / SideStore 中使用同一证书并保持原 Bundle ID（com.qunquanrui.xuewantrial）即可直接覆盖升级，无需卸载旧版。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#0D9488",
-      "size": 7221401,
+      "size": 7247091,
       "minOSVersion": "16.0",
       "category": "utilities",
       "versions": [
+        {
+          "version": "0.7.1",
+          "buildVersion": "18",
+          "date": "2026-12-04T04:20:53Z",
+          "localizedDescription": "v0.7.1 全链路状态与安全加固版：\n• 换绑新车自动断开并清空旧车远程通道与数据，发指令前核对车辆归属\n• 应用市场等待 APK 校验完成后才报成功，失败清空旧待装文件、导入期禁装\n• 加固 ADB 握手取消写回、远端大小校验与卸载退出码复查\n• 修复记录仪切端点串用与车控迟到回执误匹配\n• 灯语视频裁剪统一预览与导出时间线，支持定格尾帧/循环/截断黑屏",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.7.1/LightboxTrial-unsigned.ipa",
+          "size": 7247091,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.7.0",
           "buildVersion": "17",
@@ -83,6 +92,16 @@
     }
   ],
   "news": [
+    {
+      "title": "v0.7.1 已发布",
+      "identifier": "xuewan-ios-v0-7-1",
+      "caption": "v0.7.1 全链路状态与安全加固版：",
+      "date": "2026-12-04T04:20:53Z",
+      "tintColor": "#0D9488",
+      "notify": true,
+      "appID": "com.qunquanrui.xuewantrial",
+      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v0.7.1"
+    },
     {
       "title": "v0.7.0 已发布",
       "identifier": "xuewan-ios-v0-7-0",
