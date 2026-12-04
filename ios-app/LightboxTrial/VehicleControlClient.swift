@@ -52,6 +52,7 @@ final class VehicleControlClient: ObservableObject {
     private var pendingCommandCapability: String?
     private var pendingCommandAction: String?
     private var vehicleInfoRetryCount: Int = 0
+    private var hasRefreshedWallpaperInSession: Bool = false
     private var activeBindingId: String?
     private var activeAttemptId: UUID?
 
@@ -127,6 +128,7 @@ final class VehicleControlClient: ObservableObject {
         pendingCommandAction = nil
         pendingCommandLabel = nil
         vehicleInfoRetryCount = 0
+        hasRefreshedWallpaperInSession = false
         activeBindingId = nil
         if case .idle = phase { return }
         phase = .idle
@@ -617,7 +619,8 @@ final class VehicleControlClient: ObservableObject {
                 || vehicleTelemetry.fuelLevel != nil
             if ok && totalCount >= 3 && hasCoreDrivingOrRange {
                 vehicleInfoRetryCount = 0
-                if capabilities.supports(capability: "wallpaper", action: "status") {
+                if !hasRefreshedWallpaperInSession && capabilities.supports(capability: "wallpaper", action: "status") {
+                    hasRefreshedWallpaperInSession = true
                     scheduleFollowUp(delayNs: 150_000_000, attemptId: attemptId) { [weak self] in
                         self?.refreshWallpaperStatus()
                     }

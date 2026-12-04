@@ -392,14 +392,21 @@ struct LightShowView: View {
         }
     }
 
-    /// Light/scene/wallpaper/dashcam state only; telemetry namespaces live in VehicleInfoView.
+    /// Explicit whitelist for light/wallpaper/find-car/dashcam status only; all vehicle telemetry lives in VehicleInfoView.
     private var snapshotKeys: [String] {
-        let telemetryPrefixes = ["battery.", "tires.", "tire.", "tyre.", "odometer.", "trip.", "energy.", "climate.", "body.", "drive.", "charging.", "doors.", "windows.", "vehicle_info."]
+        let allowedPrefixes = ["lights.", "wallpaper.", "find_car.", "dashcam."]
         return control.vehicleState.keys
-            .filter { key in !telemetryPrefixes.contains(where: { key.hasPrefix($0) }) }
             .filter { key in
-                let leaf = key.split(separator: ".").last.map(String.init)?.lowercased() ?? key
-                return !["available", "supported", "revision", "configrevision", "config_revision", "t"].contains(leaf)
+                let lk = key.lowercased()
+                guard allowedPrefixes.contains(where: { lk.hasPrefix($0) }) else { return false }
+                let val = control.vehicleState[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !val.isEmpty else { return false }
+                // Hide unconfigured empty light scene placeholders (`lights.scenes.*.configured = 0`)
+                if lk.hasPrefix("lights.scenes.") && (val == "0" || val.lowercased() == "false") {
+                    return false
+                }
+                let leaf = lk.split(separator: ".").last.map(String.init) ?? lk
+                return !["available", "supported", "revision", "configrevision", "config_revision", "t", "read_only"].contains(leaf)
             }
             .sorted()
             .prefix(24)

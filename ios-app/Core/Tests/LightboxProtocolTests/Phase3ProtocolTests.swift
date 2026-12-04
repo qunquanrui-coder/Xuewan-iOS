@@ -427,17 +427,29 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(snapshot.cabinTemp, "24°C")
 
         let primary = Set(snapshot.primarySections.flatMap { $0.metrics.map(\.rawKey) })
-        XCTAssertEqual(primary, ["climate.rear_c", "owner_insights.vehicle_health.washer_fluid_low"])
+        XCTAssertEqual(primary, [
+            "battery.high_voltage.available_discharge_kwh",
+            "battery.low_voltage.voltage_v",
+            "climate.rear_c",
+            "owner_insights.vehicle_health.washer_fluid_low"
+        ])
 
         let engineering = Set(snapshot.engineeringSections.flatMap { $0.metrics.map(\.rawKey) })
         XCTAssertTrue(engineering.isSuperset(of: [
-            "battery.high_voltage.capacity_ah", "battery.high_voltage.available_discharge_kwh",
-            "battery.low_voltage.voltage_v", "suspension.front_left_offset_mm",
-            "owner_insights.charging.charger_voltage_v", "owner_insights.charging.actual_power_kw",
-            "energy_usage.cooling.battery_pump_power_w", "fuel.sensor_resistance_ohm",
-            "history.latest.odometer_km"
+            "battery.high_voltage.capacity_ah",
+            "suspension.front_left_offset_mm",
+            "energy_usage.cooling.battery_pump_power_w",
+            "fuel.sensor_resistance_ohm"
         ]))
+        // Hero KPIs, inactive charging zeros, inactive health flags, and history snapshots must not bloat engineering
+        XCTAssertFalse(engineering.contains("battery.high_voltage.display_soc_pct"))
+        XCTAssertFalse(engineering.contains("trip.range.electric_km"))
+        XCTAssertFalse(engineering.contains("climate.front_c"))
+        XCTAssertFalse(engineering.contains("suspension.height_label"))
+        XCTAssertFalse(engineering.contains("owner_insights.charging.charger_voltage_v"))
+        XCTAssertFalse(engineering.contains("owner_insights.charging.actual_power_kw"))
         XCTAssertFalse(engineering.contains("owner_insights.vehicle_health.coolant_low"))
+        XCTAssertFalse(engineering.contains("history.latest.odometer_km"))
 
         let historical = VehicleTelemetrySnapshot.parse(from: [
             "history.latest.odometer_km": "11000",
@@ -445,6 +457,73 @@ final class Phase3ProtocolTests: XCTestCase {
         ])
         XCTAssertNil(historical.odometerKm)
         XCTAssertNil(historical.fuelLevel)
+    }
+
+    func testVehicleTelemetryV083AuditFixes() {
+        let flat: [String: String] = [
+            "Battery.Available": "1",
+            "trip.available": "1",
+            "trip.range.electric_km": "135",
+            "trip.range.fuel_km": "675",
+            "trip.range.combined_km": "810",
+            "trip.trip.total_odometer_km": "20173.1",
+            "trip.trip.electric_total_km": "13999",
+            "trip.trip.engine_total_km": "6174",
+            "trip.trip.distance_km": "0",
+            "trip.trip.driving_minutes": "0",
+            "climate.ac_on": "1",
+            "climate.hvac_on": "0",
+            "suspension.height_label": "高 2",
+            "suspension.height_level": "1",
+            "suspension.cdc_mode": "2",
+            "powertrain.drive_motor.label": "WhlMotSys（位置待核）",
+            "powertrain.drive_motor.motor_temp_c": "23",
+            "thermal.engine.oil_level_pct": "100",
+            "thermal.engine.coolant_display_pct": "0",
+            "thermal.engine.oil_level_status": "0",
+            "driving.stability.abs_active": "0",
+            "driving.stability.label": "正常待命",
+            "owner_insights.charging.active": "0",
+            "owner_insights.charging.session_energy_kwh": "3.9",
+            "tires.front_left.pressure_kpa": "270.481",
+            "tires.front_left.temperature_c": "17",
+            "tires.front_left.warning": "0"
+        ]
+        let snap = VehicleTelemetrySnapshot.parse(from: flat)
+        XCTAssertEqual(snap.availableSectionCount, 2)
+        XCTAssertEqual(VehicleTelemetrySnapshot.officialAvailableSectionCount(in: flat), 2)
+
+        let primaryMap = Dictionary(
+            uniqueKeysWithValues: snap.primarySections.flatMap { $0.metrics.map { ($0.rawKey, $0.value) } }
+        )
+        XCTAssertEqual(primaryMap["climate.ac_on"], "开启")
+        XCTAssertEqual(primaryMap["climate.hvac_on"], "关闭")
+        XCTAssertEqual(primaryMap["trip.trip.electric_total_km"], "13999 km")
+        XCTAssertEqual(primaryMap["trip.trip.engine_total_km"], "6174 km")
+        XCTAssertEqual(primaryMap["thermal.engine.oil_level_pct"], "100%")
+        XCTAssertEqual(primaryMap["owner_insights.charging.session_energy_kwh"], "3.9 kWh")
+        // Zero parked-trip rows suppressed
+        XCTAssertNil(primaryMap["trip.trip.distance_km"])
+        XCTAssertNil(primaryMap["trip.trip.driving_minutes"])
+
+        let engMap = Dictionary(
+            uniqueKeysWithValues: snap.engineeringSections.flatMap { $0.metrics.map { ($0.rawKey, $0.value) } }
+        )
+        XCTAssertEqual(engMap["suspension.cdc_mode"], "标准")
+        XCTAssertEqual(engMap["powertrain.drive_motor.motor_temp_c"], "23°C")
+        // Dev notes, fake coolant 0%, raw status codes, inactive stability zeros, and diagram tires excluded
+        XCTAssertNil(engMap["powertrain.drive_motor.label"])
+        XCTAssertNil(engMap["thermal.engine.coolant_display_pct"])
+        XCTAssertNil(engMap["thermal.engine.oil_level_status"])
+        XCTAssertNil(engMap["driving.stability.abs_active"])
+        XCTAssertNil(engMap["suspension.height_level"])
+        XCTAssertNil(engMap["tires.front_left.pressure_kpa"])
+
+        // Namespaced control state labels
+        XCTAssertEqual(VehicleTelemetrySnapshot.friendlyMetricLabel(namespace: "lights", subKey: "active"), "灯语播放状态")
+        XCTAssertEqual(VehicleTelemetrySnapshot.friendlyMetricLabel(namespace: "wallpaper", subKey: "active"), "车机动态壁纸状态")
+        XCTAssertEqual(VehicleTelemetrySnapshot.friendlyMetricValue(subKey: "paused", value: "0"), "未暂停")
+        XCTAssertEqual(VehicleTelemetrySnapshot.friendlyMetricValue(subKey: "authorized", value: "1"), "已授权")
     }
 
     func testVehicleTelemetryTireWarningsStayWithTheCorrectWheel() {
