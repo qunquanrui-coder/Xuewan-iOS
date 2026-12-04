@@ -516,19 +516,22 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             }
         }
 
-        // Unit-based numeric formatting from key suffixes & hints
+        // Unit-based numeric formatting: check explicit unit suffixes FIRST so parent prefixes like `high_voltage.` never hijack child metrics
         if let num = Double(trimmed), num.isFinite {
-            if lowerKey.hasSuffix("_kpa") || lowerKey.contains("pressure") {
-                return formatTirePressure(trimmed)
-            }
-            if lowerKey.hasSuffix("_bar") {
-                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "bar")
-            }
+            let leaf = lowerKey.split(separator: ".").last.map(String.init) ?? lowerKey
+
+            // 1. Explicit unit suffixes (highest priority)
             if lowerKey.hasSuffix("_kwh_per_100km") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "kWh/100km")
             }
             if lowerKey.hasSuffix("_l_per_100km") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "L/100km")
+            }
+            if lowerKey.hasSuffix("_kpa") {
+                return formatTirePressure(trimmed)
+            }
+            if lowerKey.hasSuffix("_bar") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "bar")
             }
             if lowerKey.hasSuffix("_kohm") {
                 return formatCleanNumber(trimmed, maxDecimals: 0, unit: "kΩ")
@@ -536,11 +539,11 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             if lowerKey.hasSuffix("_ohm") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "Ω")
             }
-            if lowerKey.hasSuffix("_kw") || lowerKey.contains("power_kw") {
-                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "kW")
-            }
             if lowerKey.hasSuffix("_kwh") {
                 return formatCleanNumber(trimmed, maxDecimals: 2, unit: "kWh")
+            }
+            if lowerKey.hasSuffix("_kw") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "kW")
             }
             if lowerKey.hasSuffix("_wh") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "Wh")
@@ -551,30 +554,30 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             if lowerKey.hasSuffix("_mv") {
                 return formatCleanNumber(trimmed, maxDecimals: 0, unit: "mV")
             }
-            if lowerKey.hasSuffix("_v") || lowerKey.contains("voltage") {
-                let decimals = (lowerKey.contains("cell") || abs(num) < 10) ? 3 : 1
+            if lowerKey.hasSuffix("_v") {
+                let decimals = (leaf.contains("cell") || abs(num) < 10) ? 3 : 1
                 return formatCleanNumber(trimmed, maxDecimals: decimals, unit: "V")
             }
-            if lowerKey.hasSuffix("_a") || lowerKey.contains("current") {
+            if lowerKey.hasSuffix("_a") {
                 return formatCleanNumber(trimmed, maxDecimals: 2, unit: "A")
             }
-            if lowerKey.hasSuffix("_pct") || lowerKey.contains("percent") || lowerKey.hasSuffix("soc") || lowerKey.contains("soc_") || lowerKey.contains("soh") || lowerKey.contains("soce") {
-                let decimals = lowerKey.contains("display") ? 1 : 2
+            if lowerKey.hasSuffix("_pct") || lowerKey.hasSuffix("_percent") {
+                let decimals = leaf.contains("display") ? 1 : 2
                 return formatCleanNumber(trimmed, maxDecimals: decimals, unit: "%")
             }
-            if lowerKey.hasSuffix("_c") || lowerKey.contains("temp") {
+            if lowerKey.hasSuffix("_c") || lowerKey.hasSuffix("_celsius") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "°C")
             }
-            if lowerKey.hasSuffix("_kmh") || lowerKey.hasSuffix("_kph") || lowerKey.contains("speed") {
+            if lowerKey.hasSuffix("_kmh") || lowerKey.hasSuffix("_kph") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "km/h")
             }
-            if lowerKey.hasSuffix("_km") || lowerKey.contains("odometer") || lowerKey.contains("mileage") || lowerKey.contains("range") || lowerKey.contains("distance") {
+            if lowerKey.hasSuffix("_km") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "km")
             }
             if lowerKey.hasSuffix("_mm") {
                 return formatCleanNumber(trimmed, maxDecimals: 0, unit: "mm")
             }
-            if lowerKey.hasSuffix("_m") || lowerKey.contains("altitude") {
+            if lowerKey.hasSuffix("_m") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "m")
             }
             if lowerKey.hasSuffix("_l") {
@@ -597,6 +600,33 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             }
             if lowerKey.hasSuffix("_h") || lowerKey.hasSuffix("_hr") || lowerKey.hasSuffix("_hours") {
                 return formatCleanNumber(trimmed, maxDecimals: 1, unit: "小时")
+            }
+
+            // 2. Leaf-name fallback hints (never match parent namespace like `high_voltage.`)
+            if leaf.contains("pressure") {
+                return formatTirePressure(trimmed)
+            }
+            if leaf.contains("voltage") {
+                let decimals = (leaf.contains("cell") || abs(num) < 10) ? 3 : 1
+                return formatCleanNumber(trimmed, maxDecimals: decimals, unit: "V")
+            }
+            if leaf.contains("current") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "A")
+            }
+            if leaf.contains("percent") || leaf == "soc" || leaf.contains("soc_") || leaf.contains("soh") || leaf.contains("soce") {
+                return formatCleanNumber(trimmed, maxDecimals: 2, unit: "%")
+            }
+            if leaf.contains("temp") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "°C")
+            }
+            if leaf.contains("speed") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "km/h")
+            }
+            if leaf.contains("odometer") || leaf.contains("mileage") || leaf.contains("range") || leaf.contains("distance") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "km")
+            }
+            if leaf.contains("altitude") {
+                return formatCleanNumber(trimmed, maxDecimals: 1, unit: "m")
             }
             return cleanDecimalString(num, maxDecimals: 2)
         }
