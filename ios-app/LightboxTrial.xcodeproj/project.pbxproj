@@ -45,6 +45,8 @@
         A10000000000000000000042 /* LightStudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000142; };
         A10000000000000000000043 /* LightStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000143; };
         A10000000000000000000091 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000802 /* WebRTC */; };
+        A10000000000000000000044 /* VehicleTelemetryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000144; };
+        A10000000000000000000045 /* VehicleInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000145; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -89,6 +91,8 @@
         A10000000000000000000141 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityServicesView.swift; sourceTree = "<group>"; };
         A10000000000000000000142 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightStudioEngine.swift; sourceTree = "<group>"; };
         A10000000000000000000143 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightStudioView.swift; sourceTree = "<group>"; };
+        A10000000000000000000144 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleTelemetryModels.swift; sourceTree = "<group>"; };
+        A10000000000000000000145 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleInfoView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -108,7 +112,8 @@
                 A10000000000000000000133, A10000000000000000000134, A10000000000000000000135,
                 A10000000000000000000136, A10000000000000000000137, A10000000000000000000138,
                 A10000000000000000000139, A10000000000000000000140, A10000000000000000000141,
-                A10000000000000000000142, A10000000000000000000143, A10000000000000000000108,
+                A10000000000000000000142, A10000000000000000000143,
+        A10000000000000000000145, A10000000000000000000108,
                 A10000000000000000000109,
             );
             path = LightboxTrial;
@@ -123,6 +128,7 @@
                 A10000000000000000000125, A10000000000000000000126,
                 A10000000000000000000127, A10000000000000000000128,
                 A10000000000000000000129, A10000000000000000000130,
+        A10000000000000000000144,
             );
             name = LightboxProtocol;
             path = Core/Sources/LightboxProtocol;
@@ -171,6 +177,8 @@
                 A10000000000000000000036, A10000000000000000000037, A10000000000000000000038,
                 A10000000000000000000039, A10000000000000000000040, A10000000000000000000041,
                 A10000000000000000000042, A10000000000000000000043,
+        A10000000000000000000044,
+        A10000000000000000000045,
             );
             runOnlyForDeploymentPostprocessing = 0;
         };
@@ -269,14 +277,14 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 15;
+                CURRENT_PROJECT_VERSION = 16;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = (
                     "$(inherited)",
                     "@executable_path/Frameworks",
                 );
-                MARKETING_VERSION = 0.5.2;
+                MARKETING_VERSION = 0.6.0;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -290,14 +298,14 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 15;
+                CURRENT_PROJECT_VERSION = 16;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = (
                     "$(inherited)",
                     "@executable_path/Frameworks",
                 );
-                MARKETING_VERSION = 0.5.2;
+                MARKETING_VERSION = 0.6.0;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

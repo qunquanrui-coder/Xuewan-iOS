@@ -31,6 +31,8 @@ final class VehicleControlClient: ObservableObject {
     @Published var libraryRevision: String = ""
     @Published var lightLibrary: [LightLibraryItem] = []
     @Published var vehicleState: [String: String] = [:]
+    @Published var vehicleTelemetry: VehicleTelemetrySnapshot = .empty
+    @Published var lastVehicleInfoUpdatedAt: Date?
     @Published var pendingCommandLabel: String?
     @Published var lastFeedback: String?
     @Published var lastFeedbackIsError = false
@@ -39,9 +41,13 @@ final class VehicleControlClient: ObservableObject {
     private var urlSession: URLSession?
     private var connectTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
+    private var followUpTask: Task<Void, Never>?
     private var sessionId: String = ""
     private var commandSeq: Int = 0
     private var pendingCommandId: String?
+    private var pendingCommandCapability: String?
+    private var pendingCommandAction: String?
+    private var vehicleInfoRetryCount: Int = 0
     private var activeBindingId: String?
     private var activeAttemptId: UUID?
 
@@ -80,6 +86,8 @@ final class VehicleControlClient: ObservableObject {
         activeAttemptId = nil
         connectTask?.cancel()
         connectTask = nil
+        followUpTask?.cancel()
+        followUpTask = nil
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: "CONTROL_EXIT") {
             ws.send(.string(bye)) { _ in }
@@ -91,7 +99,10 @@ final class VehicleControlClient: ObservableObject {
         urlSession?.invalidateAndCancel()
         urlSession = nil
         pendingCommandId = nil
+        pendingCommandCapability = nil
+        pendingCommandAction = nil
         pendingCommandLabel = nil
+        vehicleInfoRetryCount = 0
         activeBindingId = nil
         if case .idle = phase { return }
         phase = .idle
@@ -115,14 +126,19 @@ final class VehicleControlClient: ObservableObject {
     }
 
     func syncVehicleStatus() {
-        if capabilities.supports(capability: "lights", action: "status") {
-            sendControl(capability: "lights", action: "status", args: [:], label: "同步灯语与车辆状态")
-        } else if capabilities.supports(capability: "vehicle_info", action: "status") {
-            sendControl(capability: "vehicle_info", action: "status", args: [:], label: "同步车辆信息")
+        if capabilities.supports(capability: "vehicle_info", action: "status") {
+            requestVehicleInfoStatus()
+        } else if capabilities.supports(capability: "lights", action: "status") {
+            sendControl(capability: "lights", action: "status", args: [:], label: "同步灯语状态")
         } else {
             lastFeedback = "当前车机未声明状态查询能力。"
             lastFeedbackIsError = true
         }
+    }
+
+    func requestVehicleInfoStatus() {
+        vehicleInfoRetryCount = 0
+        sendControl(capability: "vehicle_info", action: "status", args: [:], label: "读取车辆实时信息")
     }
 
     func announceFindCar() {
@@ -164,6 +180,8 @@ final class VehicleControlClient: ObservableObject {
         }
 
         pendingCommandId = cmdId
+        pendingCommandCapability = capability
+        pendingCommandAction = action
         pendingCommandLabel = label
         lastFeedback = "正在执行：\(label)…"
         lastFeedbackIsError = false
@@ -173,6 +191,8 @@ final class VehicleControlClient: ObservableObject {
                 guard let self else { return }
                 if let error {
                     self.pendingCommandId = nil
+                    self.pendingCommandCapability = nil
+                    self.pendingCommandAction = nil
                     self.pendingCommandLabel = nil
                     self.lastFeedback = "发送失败：\(error.localizedDescription)"
                     self.lastFeedbackIsError = true
@@ -185,6 +205,8 @@ final class VehicleControlClient: ObservableObject {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard let self, self.pendingCommandId == cmdId else { return }
             self.pendingCommandId = nil
+            self.pendingCommandCapability = nil
+            self.pendingCommandAction = nil
             self.pendingCommandLabel = nil
             self.lastFeedback = "\(label)超时，未能确认车机是否执行。"
             self.lastFeedbackIsError = true
@@ -294,17 +316,22 @@ final class VehicleControlClient: ObservableObject {
             let stateObj = json["state"] ?? json["status"]
             let flat = ControlProtocolCodec.flattenState(stateObj)
             if !flat.isEmpty {
-                vehicleState.merge(flat) { _, new in new }
+                mergeVehicleState(flat)
             }
             phase = .ready
             statusDetail = "已连接车机控制通道（灯语库 \(lightLibrary.count) 项）。"
             onLog?("车控握手成功：capabilities=\(capabilities.supported.keys.sorted().joined(separator: ",")), 灯语 \(lightLibrary.count) 项。", false)
 
-            // Automatically fetch light library if empty and supported
-            if lightLibrary.isEmpty && capabilities.supports(capability: "lights.library", action: "catalog") {
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 200_000_000)
+            // Follow Android Q3/p.java: automatically fetch light catalog -> lights.status -> vehicle_info.status
+            let attemptId = activeAttemptId
+            scheduleFollowUp(delayNs: 180_000_000, attemptId: attemptId) { [weak self] in
+                guard let self else { return }
+                if self.lightLibrary.isEmpty && self.capabilities.supports(capability: "lights.library", action: "catalog") {
                     self.refreshLightLibrary()
+                } else if self.capabilities.supports(capability: "vehicle_info", action: "status") {
+                    self.requestVehicleInfoStatus()
+                } else if self.capabilities.supports(capability: "lights", action: "status") {
+                    self.sendControl(capability: "lights", action: "status", args: [:], label: "同步灯语状态")
                 }
             }
 
@@ -319,13 +346,17 @@ final class VehicleControlClient: ObservableObject {
         case "status", "state":
             let stateObj = json["state"] ?? json["status"] ?? json
             let flat = ControlProtocolCodec.flattenState(stateObj)
-            vehicleState.merge(flat) { _, new in new }
+            mergeVehicleState(flat)
 
         case "controlack":
             let ackId = (json["id"] as? String) ?? ""
             let label = pendingCommandLabel ?? "指令"
+            let ackCapability = pendingCommandCapability
+            let ackAction = pendingCommandAction
             if pendingCommandId == ackId || pendingCommandId == nil {
                 pendingCommandId = nil
+                pendingCommandCapability = nil
+                pendingCommandAction = nil
                 pendingCommandLabel = nil
             }
             let ok = (json["ok"] as? Bool) ?? false
@@ -337,13 +368,14 @@ final class VehicleControlClient: ObservableObject {
             }
             let flat = ControlProtocolCodec.flattenState(stateObj)
             if !flat.isEmpty {
-                vehicleState.merge(flat) { _, new in new }
+                mergeVehicleState(flat)
             }
             let msg = (json["message"] as? String) ?? (json["msg"] as? String) ?? (json["reason"] as? String) ?? ""
             if ok {
                 lastFeedback = msg.isEmpty ? "\(label)已确认执行。" : msg
                 lastFeedbackIsError = false
                 onLog?("车机回执成功：\(lastFeedback ?? "")", false)
+                handleControlAckChaining(capability: ackCapability, action: ackAction, latestFlat: flat)
             } else {
                 lastFeedback = msg.isEmpty ? "\(label)被车机拒绝（请检查授权、P 挡与车速）。" : msg
                 lastFeedbackIsError = true
@@ -388,5 +420,55 @@ final class VehicleControlClient: ObservableObject {
     private func sendControlAuth() {
         guard let msg = ControlProtocolCodec.controlAuthMessage(session: sessionId) else { return }
         webSocketTask?.send(.string(msg)) { _ in }
+    }
+
+    private func mergeVehicleState(_ flat: [String: String]) {
+        guard !flat.isEmpty else { return }
+        vehicleState.merge(flat) { _, new in new }
+        vehicleTelemetry = VehicleTelemetrySnapshot.parse(from: vehicleState)
+        lastVehicleInfoUpdatedAt = Date()
+    }
+
+    private func scheduleFollowUp(delayNs: UInt64, attemptId: UUID?, action: @escaping @MainActor () -> Void) {
+        followUpTask?.cancel()
+        followUpTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self, self.activeAttemptId == attemptId, self.phase.isReady else { return }
+            action()
+        }
+    }
+
+    /// Mirrors Android `Q3/p.java:368-385`: chain `lights.library.catalog` -> `lights.status` -> `vehicle_info.status`,
+    /// and retry `vehicle_info.status` up to 3 times at 1.2s intervals if sensor namespaces are still warming up.
+    private func handleControlAckChaining(capability: String?, action: String?, latestFlat: [String: String]) {
+        guard let capability, let action else { return }
+        let attemptId = activeAttemptId
+        if capability == "lights.library" && action == "catalog" {
+            if capabilities.supports(capability: "lights", action: "status") {
+                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
+                    self?.sendControl(capability: "lights", action: "status", args: [:], label: "同步灯语状态")
+                }
+            } else if capabilities.supports(capability: "vehicle_info", action: "status") {
+                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
+                    self?.requestVehicleInfoStatus()
+                }
+            }
+        } else if (capability == "lights" || capability == "wallpaper") && action == "status" {
+            if capabilities.supports(capability: "vehicle_info", action: "status") {
+                scheduleFollowUp(delayNs: 120_000_000, attemptId: attemptId) { [weak self] in
+                    self?.requestVehicleInfoStatus()
+                }
+            }
+        } else if capability == "vehicle_info" && action == "status" {
+            if VehicleTelemetrySnapshot.hasAnyOfficialSectionAvailable(in: latestFlat)
+                || vehicleTelemetry.hasOfficialAvailability {
+                vehicleInfoRetryCount = 0
+            } else if vehicleInfoRetryCount < 3 {
+                vehicleInfoRetryCount += 1
+                scheduleFollowUp(delayNs: 1_200_000_000, attemptId: attemptId) { [weak self] in
+                    self?.sendControl(capability: "vehicle_info", action: "status", args: [:], label: "重试读取车辆实时信息")
+                }
+            }
+        }
     }
 }

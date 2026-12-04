@@ -2,6 +2,7 @@ import SwiftUI
 
 enum AppDestination: String, CaseIterable, Identifiable, Hashable {
     case dashboard
+    case vehicleInfo
     case installer
     case carApps
     case dashcam
@@ -15,6 +16,7 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .dashboard: return "首页"
+        case .vehicleInfo: return "车辆信息"
         case .installer: return "车机安装"
         case .carApps: return "应用管理"
         case .dashcam: return "行车记录仪"
@@ -28,6 +30,7 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
     var systemImage: String {
         switch self {
         case .dashboard: return "car.fill"
+        case .vehicleInfo: return "gauge"
         case .installer: return "arrow.down.app.fill"
         case .carApps: return "square.grid.2x2.fill"
         case .dashcam: return "video.badge.waveform"
@@ -137,6 +140,9 @@ private struct AdaptiveRootView: View {
             showCarAppsSheet = true
         case .community:
             showCommunitySheet = true
+        case .vehicleInfo:
+            store.remoteHubTab = 3
+            compactTab = .remote
         case .lightStudio:
             store.remoteHubTab = 2
             compactTab = .remote
@@ -151,6 +157,10 @@ private struct AdaptiveRootView: View {
         case .dashboard:
             DashboardView(store: store) { dest in
                 selectedDestination = dest
+            }
+        case .vehicleInfo:
+            NavigationStack {
+                VehicleInfoView(store: store, control: store.vehicleControl)
             }
         case .installer:
             ConnectionView(store: store)

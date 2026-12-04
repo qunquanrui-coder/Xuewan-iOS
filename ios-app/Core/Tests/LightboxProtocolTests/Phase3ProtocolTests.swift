@@ -122,4 +122,43 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertTrue(url.redactedLogSummary.contains("192.168.43.1"))
         XCTAssertFalse(url.redactedLogSummary.contains("abcdef0123456789"))
     }
+
+    func testVehicleTelemetrySnapshotParsesOfficialSections() {
+        let flat: [String: String] = [
+            "battery.available": "true",
+            "battery.soc": "86",
+            "battery.ev_range": "182",
+            "powertrain.available": "true",
+            "powertrain.fuel_level": "64",
+            "powertrain.total_range": "720",
+            "driving.available": "true",
+            "driving.odometer": "3542",
+            "driving.gear": "P",
+            "climate.available": "true",
+            "climate.cabin_temp": "23.5",
+            "environment.available": "true",
+            "environment.outside_temp": "18.0",
+            "tires.available": "true",
+            "tires.front_left.pressure": "250",
+            "tires.front_left.temp": "24",
+            "tires.front_right.pressure": "252",
+            "tires.rear_left.pressure": "260",
+            "tires.rear_right.pressure": "258"
+        ]
+        let snap = VehicleTelemetrySnapshot.parse(from: flat)
+        XCTAssertTrue(snap.hasOfficialAvailability)
+        XCTAssertEqual(snap.batteryPercent, "86%")
+        XCTAssertEqual(snap.evRangeKm, "182 km")
+        XCTAssertEqual(snap.totalRangeKm, "720 km")
+        XCTAssertEqual(snap.fuelLevel, "64%")
+        XCTAssertEqual(snap.odometerKm, "3542 km")
+        XCTAssertEqual(snap.gear, "P")
+        XCTAssertEqual(snap.cabinTemp, "23.5°C")
+        XCTAssertEqual(snap.outsideTemp, "18.0°C")
+        XCTAssertEqual(snap.tires.count, 4)
+        XCTAssertEqual(snap.tires[0].pressure, "250 kPa (2.50 bar)")
+        XCTAssertEqual(snap.tires[0].temperature, "24°C")
+        XCTAssertTrue(snap.sections.count >= 5)
+        XCTAssertNotNil(snap.compactSummary)
+    }
 }

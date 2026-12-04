@@ -41,6 +41,14 @@ struct DashboardView: View {
                                 onNavigate(.dashcam)
                             }
 
+                            VehicleInfoQuickCard(
+                                control: store.vehicleControl,
+                                isBound: store.boundVehicle != nil
+                            ) {
+                                store.remoteHubTab = 3
+                                onNavigate(.vehicleInfo)
+                            }
+
                             QuickActionCard(
                                 title: "远程灯语",
                                 subtitle: store.boundVehicle == nil ? "绑定车辆后可用" : "灯语库与车辆控制",
@@ -310,6 +318,23 @@ struct DashboardView: View {
         case .failed: return "连接失败"
         case .disconnected: return "未连接"
         }
+    }
+}
+
+private struct VehicleInfoQuickCard: View {
+    @ObservedObject var control: VehicleControlClient
+    let isBound: Bool
+    let action: () -> Void
+
+    var body: some View {
+        QuickActionCard(
+            title: "车辆信息",
+            subtitle: control.vehicleTelemetry.compactSummary
+                ?? (isBound ? "里程、电量、胎压与空调" : "绑定车辆后可用"),
+            systemImage: "gauge",
+            accent: .green,
+            action: action
+        )
     }
 }
 
