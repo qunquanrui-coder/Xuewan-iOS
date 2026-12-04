@@ -359,7 +359,7 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
         ]) ?? firstEntryAcross(
             prefixes: ["trip", "powertrain", "driving", "fuel", "energy_usage", "battery"],
             containing: ["fuel.level_pct", "fuel_level_pct", "fuel_pct", "fuel_percent", "remaining_fuel_pct", "tank_level"],
-            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "range", "consumption", "economy", "avg", "average", "rate", "cost", "price", "used", "status", "warning", "low"]
+            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "range", "consumption", "economy", "avg", "average", "rate", "cost", "price", "used", "status", "warning", "low", "level_l", "liters", "volume"]
         )?.value
         let rawFuelLiters = firstValue(exact: [
             "trip.fuel.level_l",
@@ -374,8 +374,8 @@ public struct VehicleTelemetrySnapshot: Equatable, Sendable {
             "fuel.level_l"
         ]) ?? firstEntryAcross(
             prefixes: ["trip", "powertrain", "driving", "fuel"],
-            containing: ["fuel.level_l", "fuel_level_l", "fuel_remaining_l", "fuel_volume", "fuel_l"],
-            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "range", "consumption", "oldest", "per_100km"]
+            containing: ["fuel.level_l", "fuel_level_l", "fuel_remaining_l", "remaining_fuel_l", "fuel_volume", "fuel_liters"],
+            excluding: ["available", "valid", "supported", "unit", "timestamp", "updated", "range", "consumption", "oldest", "per_100km", "pct", "percent"]
         )?.value
         let fuelLevel: String?
         if let pct = rawFuelPct, let liters = rawFuelLiters {
