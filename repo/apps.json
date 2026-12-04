@@ -13,18 +13,28 @@
       "bundleIdentifier": "com.qunquanrui.xuewantrial",
       "developerName": "Xuewan-iOS (Authorized Port)",
       "subtitle": "领克 900 车机安装 · 记录仪 · 远程查看喊话 · 灯语创作",
-      "version": "0.8.0",
-      "buildVersion": "20",
-      "versionDate": "2026-12-04T09:34:50Z",
-      "versionDescription": "v0.8.0 全量对标安卓 3.6.7 审计完善版：\n• 修复 configRevision 同步死锁，补齐车机内置灯效与凝视双向开关\n• 新增 lightbox:// 深链、扫码相册选图/手电筒、首页云端多车恢复\n• 灯语创作新增后灯双段(左右相同/镜像/整条)车标分区、一键模板与本地 ZIP 分享\n• 车辆信息升级俯视四轮胎压图示、搜索、自动刷新与离线缓存\n• 加固 WebRTC 音频释放/防镜像/切后台停流、记录仪字节校验、应用市场进度与随机热点网关发现",
-      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.8.0/LightboxTrial-unsigned.ipa",
+      "version": "0.8.1",
+      "buildVersion": "21",
+      "versionDate": "2026-12-04T10:21:46Z",
+      "versionDescription": "v0.8.1 车辆信息车主精简版 & 云端超时优化：\n• 全面拓宽纯电续航、燃油续航、综合续航、剩余油量(% / L)与累计里程识别，优先拉取 vehicle_info 并加强预热补拉\n• 彻底过滤无效/哨兵/未初始化参数，去除四轮胎压重复项，将电芯电压/绝缘阻值/热管理等修车工程参数默认折叠至底部\n• 放宽云端 API 超时至 20 秒并自动重试，提示热点无外网原因；防止公告页离线切页重复报错刷屏",
+      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.8.1/LightboxTrial-unsigned.ipa",
       "localizedDescription": "学玩 LIGHTBOX 手机端（领克 900 / Flyme Auto 2.5）原生 iOS 移植版：\n• 官方车机包 OTA 下载、SHA-256 校验、随机热点网关发现、多屏空间（user 12/13/100）ADB 安装与权限体检\n• 车机应用市场在线浏览、带进度下载并一键推送安装\n• 行车记录仪热点扫码直连、在线播放、字节完整性校验与保存到相册\n• 车辆实时信息全量中文看板、四轮胎压图示与离线缓存\n• 远程灯语库、车机内置灯效、凝视场景开关与 WebRTC 实时查看/远程喊话\n• 灯语创作工作室（前 364×28 / 后 246×8 双段布局、视频裁剪、本地分享与热点传车机）\n• 社区动态、官方公告、行人停留预警配置与带图意见反馈\n• 原生适配标准 iPhone（iOS 16+）与 iPhone Duo 折叠屏分栏布局",
       "iconURL": "https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#0D9488",
-      "size": 7462906,
+      "size": 7476678,
       "minOSVersion": "16.0",
       "category": "utilities",
       "versions": [
+        {
+          "version": "0.8.1",
+          "buildVersion": "21",
+          "date": "2026-12-04T10:21:46Z",
+          "localizedDescription": "v0.8.1 车辆信息车主精简版 & 云端超时优化：\n• 全面拓宽纯电续航、燃油续航、综合续航、剩余油量(% / L)与累计里程识别，优先拉取 vehicle_info 并加强预热补拉\n• 彻底过滤无效/哨兵/未初始化参数，去除四轮胎压重复项，将电芯电压/绝缘阻值/热管理等修车工程参数默认折叠至底部\n• 放宽云端 API 超时至 20 秒并自动重试，提示热点无外网原因；防止公告页离线切页重复报错刷屏",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.8.1/LightboxTrial-unsigned.ipa",
+          "size": 7476678,
+          "minOSVersion": "16.0",
+          "sha256": "8104e53a7b1bf7965cf15e5df7becd9958995ed49374cf4c24539cf4f829de8e"
+        },
         {
           "version": "0.8.0",
           "buildVersion": "20",
@@ -108,10 +118,20 @@
           "NSLocalNetworkUsageDescription": "发现并连接同一热点或局域网内的车机，执行 ADB 认证安装、行车记录仪视频传输与灯语创作作品推送。"
         }
       },
-      "sha256": "96016563b7b33479ab179f23d6ee5eed5675614d3b00bed04542335f71550b64"
+      "sha256": "8104e53a7b1bf7965cf15e5df7becd9958995ed49374cf4c24539cf4f829de8e"
     }
   ],
   "news": [
+    {
+      "title": "v0.8.1 已发布",
+      "identifier": "xuewan-ios-v0-8-1",
+      "caption": "v0.8.1 车辆信息车主精简版 & 云端超时优化：",
+      "date": "2026-12-04T10:21:46Z",
+      "tintColor": "#0D9488",
+      "notify": true,
+      "appID": "com.qunquanrui.xuewantrial",
+      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v0.8.1"
+    },
     {
       "title": "v0.8.0 已发布",
       "identifier": "xuewan-ios-v0-8-0",
