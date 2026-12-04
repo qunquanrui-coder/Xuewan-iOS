@@ -1,0 +1,79 @@
+{
+  "name": "学玩 LIGHTBOX iOS 订阅源",
+  "subtitle": "领克 900（Flyme Auto 2.5）原生 iOS 车机助手",
+  "description": "面向领克 900 车主的原生 SwiftUI iOS 客户端官方订阅源，兼容全能签（ESign）、轻松签、SideStore 与 AltStore。保持同一签名证书与原 Bundle ID 即可直接覆盖更新，无需卸载旧版。",
+  "identifier": "com.qunquanrui.xuewan.repo",
+  "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/qunquanrui-coder/Xuewan-iOS",
+  "sourceURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/repo/apps.json",
+  "tintColor": "#0D9488",
+  "apps": [
+    {
+      "name": "车机连接（LIGHTBOX iOS）",
+      "bundleIdentifier": "com.qunquanrui.xuewantrial",
+      "developerName": "Xuewan-iOS (Authorized Port)",
+      "subtitle": "领克 900 车机安装 · 记录仪 · 远程查看喊话 · 灯语创作",
+      "version": "0.5.2",
+      "buildVersion": "15",
+      "versionDate": "2026-12-04T01:48:00Z",
+      "versionDescription": "v0.5.2 终审加固版：\n• 锁定 ADB 目标设备与用户空间，切换车机/空间自动清理旧状态\n• 修复卸载断线误报，复查断线明确提示「结果未知」\n• ADB 通道 FIFO 串行化防并发抢帧\n• 消除远程查看与灯语控制的快速重连竞态\n• 修正首页灯语卡片副标题为 364×28 / 246×8",
+      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.5.2/LightboxTrial-unsigned.ipa",
+      "localizedDescription": "面向领克 900（Flyme Auto 2.5）的原生 SwiftUI iOS 客户端（兼容 iOS 16.0+ 普通 iPhone 与 iPhone Duo 自适应分栏）：\n\n• 车机安装与多屏管理：官方车机包 OTA 下载与 SHA-256 校验、热点自动发现、经典 ADB TCP RSA-2048 认证、多屏空间（user 12/13/100）流式安装、一键彻底卸载清残留、悬浮窗与 HUD 无障碍权限体检。\n• 行车记录仪热点直连：扫码直连（禁用蜂窝回退）、在线预览与一键保存到系统相册。\n• 远程灯语、远程查看与喊话（WebRTC）：已授权灯语库控制、实时多镜头远程查看与麦克风双向喊话（reoffer + mobile_mic）。\n• 灯语创作工作室（LightStudio）：领克 900 前灯 364×28 / 后灯 246×8 实时像素画布，静态 PNG 与动态 MP4 打包扫码直传车机。\n• 官方公告、行人停留预警与带图意见反馈。\n\n提示：在全能签 / 轻松签 / SideStore 中使用同一证书并保持原 Bundle ID（com.qunquanrui.xuewantrial）即可直接覆盖升级，无需卸载旧版。",
+      "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#0D9488",
+      "size": 7012037,
+      "minOSVersion": "16.0",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "0.5.2",
+          "buildVersion": "15",
+          "date": "2026-12-04T01:48:00Z",
+          "localizedDescription": "v0.5.2 终审加固版：锁定 ADB 目标与用户空间、修复卸载断线误报、ADB 通道 FIFO 串行化、消除远程查看与灯语重连竞态、修正首页灯语卡片副标题。",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.5.2/LightboxTrial-unsigned.ipa",
+          "size": 7012037,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "0.5.1",
+          "buildVersion": "14",
+          "date": "2026-12-03T23:12:00Z",
+          "localizedDescription": "v0.5.1：修复灯语编辑后发送旧包风险、扫码诊断日志全面脱敏、明确 ADB TCP 与 APNs 平台边界说明。",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.5.1/LightboxTrial-unsigned.ipa",
+          "size": 6992046,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "0.5.0",
+          "buildVersion": "13",
+          "date": "2026-12-03T22:48:00Z",
+          "localizedDescription": "v0.5.0：新增 WebRTC 远程喊话、灯语创作工作室（LightStudio 364×28 / 246×8）、官方公告、行人停留预警与带图意见反馈。",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.5.0/LightboxTrial-unsigned.ipa",
+          "size": 6987534,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "使用相机扫描车机绑定二维码、行车记录仪二维码、热点二维码或 ADB 无线配对二维码。",
+          "NSMicrophoneUsageDescription": "在远程查看车辆实时画面时使用麦克风向车机进行远程语音喊话。",
+          "NSPhotoLibraryAddUsageDescription": "将从车机行车记录仪下载的视频保存到 iPhone 系统相册。",
+          "NSLocalNetworkUsageDescription": "发现并连接同一热点或局域网内的车机，执行 ADB 认证安装、行车记录仪视频传输与灯语创作作品推送。"
+        }
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "v0.5.2 终审加固版已上线",
+      "identifier": "xuewan-ios-v0-5-2",
+      "caption": "支持全能签 / SideStore 订阅源一键覆盖升级，无需卸载旧版。",
+      "date": "2026-12-04T01:48:00Z",
+      "tintColor": "#0D9488",
+      "notify": true,
+      "appID": "com.qunquanrui.xuewantrial",
+      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v0.5.2"
+    }
+  ]
+}

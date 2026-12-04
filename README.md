@@ -16,6 +16,17 @@
 
 [手机端功能范围](docs/mobile-scope.md)
 
+## 软件源订阅（支持全能签 / 轻松签 / SideStore / AltStore 一键覆盖更新）
+
+添加以下软件源后，每次发布新版本**无需卸载旧版**，直接在签名工具里点更新并覆盖签名安装即可（自动保留车机绑定与 Keychain 密钥）：
+
+- **GitHub 官方源地址**：
+  `https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/repo/apps.json`
+- **国内直连镜像源（jsDelivr CDN，全能签推荐）**：
+  `https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/repo/apps.json`
+
+> **覆盖更新注意事项**：在全能签（ESign）中**软件源 → 右上角 `+` → 添加源**粘贴上方地址；签名时请**保持原 Bundle ID（`com.qunquanrui.xuewantrial`）不变**，并使用**同一张签名证书**，即可直接覆盖安装，不用先删旧 App。
+
 ## 快速下载与免费自签名安装（无需购买全能签）
 
 1. 前往 **[GitHub Releases](https://github.com/qunquanrui-coder/Xuewan-iOS/releases)** 下载最新版 `LightboxTrial-unsigned.ipa`。
