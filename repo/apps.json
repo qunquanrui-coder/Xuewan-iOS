@@ -13,18 +13,28 @@
       "bundleIdentifier": "com.qunquanrui.xuewantrial",
       "developerName": "Xuewan-iOS (Authorized Port)",
       "subtitle": "领克 900 车机安装 · 记录仪 · 远程查看喊话 · 灯语创作",
-      "version": "0.8.3",
-      "buildVersion": "23",
-      "versionDate": "2026-12-04T14:36:12Z",
-      "versionDescription": "v0.8.3 全面审计修复版：\n• 彻底清理「更多专业 / 工程参数」中的顶部/胎压重复项、未翻译历史采样、开发注释及无意义 0 值（145 项精简至 ~50 项纯中文）\n• 修复空调开关 0/1 与 CDC 减振模式显示，隐藏驻车 0 km 空行程，补回纯电/燃油累计里程、机油液位、最近充电量与 12V 电瓶状态\n• 修复「灯语与远程」状态栏串入行车遥测数据的问题，并避免每次刷新车况时重复请求壁纸状态",
-      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.8.3/LightboxTrial-unsigned.ipa",
+      "version": "1.0.0",
+      "buildVersion": "24",
+      "versionDate": "2026-12-04T15:10:18Z",
+      "versionDescription": "v1.0.0 正式版发布：\n• 新能源旗舰视觉升级：首页/车况双色油电续航看板、领克 900 矢量四轮胎压俯视图与全局下拉刷新\n• 新增油电出行占比分析、Swift Charts 12V/电芯压差/里程长期趋势图与自定义车况提醒阈值\n• 远程看车新增全屏沉浸模式、4x 双指缩放拖动与 WebRTC 帧级高清抓拍存相册\n• 灯语创作新增 GIF 动图导入、多作品收藏夹与更多场景模板；新增 Siri / 快捷指令支持",
+      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v1.0.0/LightboxTrial-unsigned.ipa",
       "localizedDescription": "学玩 LIGHTBOX 手机端（领克 900 / Flyme Auto 2.5）原生 iOS 移植版：\n• 官方车机包 OTA 下载、SHA-256 校验、随机热点网关发现、多屏空间（user 12/13/100）ADB 安装与权限体检\n• 车机应用市场在线浏览、带进度下载并一键推送安装\n• 行车记录仪热点扫码直连、在线播放、字节完整性校验与保存到相册\n• 车辆实时信息全量中文看板、四轮胎压图示与离线缓存\n• 远程灯语库、车机内置灯效、凝视场景开关与 WebRTC 实时查看/远程喊话\n• 灯语创作工作室（前 364×28 / 后 246×8 双段布局、视频裁剪、本地分享与热点传车机）\n• 社区动态、官方公告、行人停留预警配置与带图意见反馈\n• 原生适配标准 iPhone（iOS 16+）与 iPhone Duo 折叠屏分栏布局",
       "iconURL": "https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#0D9488",
-      "size": 7495101,
+      "size": 7783013,
       "minOSVersion": "16.0",
       "category": "utilities",
       "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "24",
+          "date": "2026-12-04T15:10:18Z",
+          "localizedDescription": "v1.0.0 正式版发布：\n• 新能源旗舰视觉升级：首页/车况双色油电续航看板、领克 900 矢量四轮胎压俯视图与全局下拉刷新\n• 新增油电出行占比分析、Swift Charts 12V/电芯压差/里程长期趋势图与自定义车况提醒阈值\n• 远程看车新增全屏沉浸模式、4x 双指缩放拖动与 WebRTC 帧级高清抓拍存相册\n• 灯语创作新增 GIF 动图导入、多作品收藏夹与更多场景模板；新增 Siri / 快捷指令支持",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v1.0.0/LightboxTrial-unsigned.ipa",
+          "size": 7783013,
+          "minOSVersion": "16.0",
+          "sha256": "b4cfbaea90e817f18925c8f092c3e0690031996113c9f6411cf7408195af553f"
+        },
         {
           "version": "0.8.3",
           "buildVersion": "23",
@@ -138,10 +148,20 @@
           "NSLocalNetworkUsageDescription": "发现并连接同一热点或局域网内的车机，执行 ADB 认证安装、行车记录仪视频传输与灯语创作作品推送。"
         }
       },
-      "sha256": "3b0d8fe1c6a8ef89b9d0c54fe215f5a5010265d7b478d29e950c00e391bd9203"
+      "sha256": "b4cfbaea90e817f18925c8f092c3e0690031996113c9f6411cf7408195af553f"
     }
   ],
   "news": [
+    {
+      "title": "v1.0.0 已发布",
+      "identifier": "xuewan-ios-v1-0-0",
+      "caption": "v1.0.0 正式版发布：",
+      "date": "2026-12-04T15:10:18Z",
+      "tintColor": "#0D9488",
+      "notify": true,
+      "appID": "com.qunquanrui.xuewantrial",
+      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v1.0.0"
+    },
     {
       "title": "v0.8.3 已发布",
       "identifier": "xuewan-ios-v0-8-3",
