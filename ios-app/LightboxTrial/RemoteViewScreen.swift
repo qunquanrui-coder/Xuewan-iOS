@@ -1,33 +1,22 @@
 import SwiftUI
+import UIKit
 
 struct RemoteViewScreen: View {
     @ObservedObject var store: AppSessionStore
     @ObservedObject var remote: RemoteViewClient
 
+    @State private var isFullscreen = false
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var lastZoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var lastPanOffset: CGSize = .zero
+
     var body: some View {
         List {
             if let vehicle = store.boundVehicle {
                 Section("实时远程查看") {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color.black)
-                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-
-                        #if canImport(WebRTC)
-                        if let track = remote.remoteVideoTrack {
-                            WebRTCVideoViewRepresentable(videoTrack: track)
-                                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                                // Android 2.5.0: the second cabin camera arrives mirrored and is flipped back.
-                                .scaleEffect(x: RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: remote.activeCameraId) ? -1 : 1, y: 1)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                        } else {
-                            placeholderOverlay
-                        }
-                        #else
-                        placeholderOverlay
-                        #endif
-                    }
-                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                    videoPreviewCard
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
 
                     HStack {
                         Label(remote.phase.title, systemImage: phaseIcon)
@@ -42,6 +31,12 @@ struct RemoteViewScreen: View {
                     Text(remote.statusDetail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+
+                    if let snapMsg = remote.snapshotFeedback {
+                        Label(snapMsg, systemImage: "camera.viewfinder")
+                            .font(.caption)
+                            .foregroundStyle(.teal)
+                    }
 
                     if remote.sessionRemainingSec > 0 || remote.dailyRemainingSec > 0 {
                         HStack(spacing: 12) {
@@ -66,6 +61,7 @@ struct RemoteViewScreen: View {
                     HStack(spacing: 10) {
                         if remote.phase == .idle || isErrorPhase {
                             Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 store.startRemoteView()
                             } label: {
                                 Label("开始查看（\(vehicle.vehicleName)）", systemImage: "video.fill")
@@ -75,6 +71,7 @@ struct RemoteViewScreen: View {
                             .tint(.teal)
                         } else {
                             Button(role: .destructive) {
+                                resetZoom()
                                 remote.stop(reason: "USER_EXIT")
                             } label: {
                                 Label("结束查看", systemImage: "stop.fill")
@@ -95,6 +92,7 @@ struct RemoteViewScreen: View {
                     if remote.phase == .streaming {
                         HStack(spacing: 10) {
                             Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 if remote.isTalking {
                                     remote.stopTalkback()
                                 } else {
@@ -121,6 +119,33 @@ struct RemoteViewScreen: View {
                             .buttonStyle(.bordered)
                         }
 
+                        HStack(spacing: 10) {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                remote.captureSnapshotToPhotos { msg, isErr in
+                                    store.appendLog(msg, isError: isErr)
+                                }
+                            } label: {
+                                Label(
+                                    remote.isCapturingSnapshot ? "正在抓拍…" : "抓拍存相册",
+                                    systemImage: "camera.fill"
+                                )
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.teal)
+                            .disabled(remote.isCapturingSnapshot)
+
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                isFullscreen = true
+                            } label: {
+                                Label("全屏沉浸", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
                         if let talkStatus = remote.talkStatus {
                             Text(talkStatus)
                                 .font(.caption)
@@ -135,6 +160,8 @@ struct RemoteViewScreen: View {
                             HStack(spacing: 8) {
                                 ForEach(remote.cameras) { cam in
                                     Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        resetZoom()
                                         remote.switchCamera(cam)
                                     } label: {
                                         HStack(spacing: 4) {
@@ -160,8 +187,8 @@ struct RemoteViewScreen: View {
                     }
                 }
 
-                Section("通道说明") {
-                    Text("远程查看通过 api.xuewan.uk 官方 `/rtc-v2` 安全信令与车机直连/中继建立 WebRTC 会话，所有时长配额、清晰度与查看权限均由官方服务端与车机实时校验。退出页面、切到后台或锁屏会自动结束查看，避免消耗每日时长。")
+                Section("通道与手势说明") {
+                    Text("画面支持双指缩放（最高 4 倍）、拖动查看细节、双击复位，以及横屏全屏查看与高清抓拍存相册。退出页面、切到后台或锁屏会自动结束查看，避免消耗每日时长。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -178,11 +205,116 @@ struct RemoteViewScreen: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $isFullscreen) {
+            RemoteFullscreenOverlay(store: store, remote: remote, isPresented: $isFullscreen)
+        }
         .onDisappear {
-            if remote.phase != .idle {
+            // Do not tear down the stream while presenting the fullscreen viewer cover
+            if !isFullscreen && remote.phase != .idle {
                 remote.stop(reason: "USER_EXIT")
             }
         }
+    }
+
+    private var videoPreviewCard: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.black)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+
+            #if canImport(WebRTC)
+            if let track = remote.remoteVideoTrack, !isFullscreen {
+                let unmirror: CGFloat = RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: remote.activeCameraId) ? -1 : 1
+                WebRTCVideoViewRepresentable(videoTrack: track)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .scaleEffect(x: unmirror * zoomScale, y: zoomScale)
+                    .offset(panOffset)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(Rectangle())
+                    .gesture(zoomGesture.simultaneously(with: panGesture))
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            resetZoom()
+                        }
+                    }
+            } else {
+                placeholderOverlay
+            }
+            #else
+            placeholderOverlay
+            #endif
+
+            if remote.phase == .streaming {
+                VStack {
+                    HStack {
+                        if zoomScale > 1.05 {
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                    resetZoom()
+                                }
+                            } label: {
+                                Text(String(format: "%.1fx · 点击复位", zoomScale))
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.65), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                        Button {
+                            isFullscreen = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(7)
+                                .background(Color.black.opacity(0.6), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var zoomGesture: some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                let next = min(4.0, max(1.0, lastZoomScale * value))
+                zoomScale = next
+                if next <= 1.01 {
+                    panOffset = .zero
+                    lastPanOffset = .zero
+                }
+            }
+            .onEnded { _ in
+                lastZoomScale = zoomScale
+            }
+    }
+
+    private var panGesture: some Gesture {
+        DragGesture()
+            .onChanged { value in
+                guard zoomScale > 1.05 else { return }
+                let maxShift = 180.0 * (zoomScale - 1.0)
+                let nx = min(maxShift, max(-maxShift, lastPanOffset.width + value.translation.width))
+                let ny = min(maxShift, max(-maxShift, lastPanOffset.height + value.translation.height))
+                panOffset = CGSize(width: nx, height: ny)
+            }
+            .onEnded { _ in
+                lastPanOffset = panOffset
+            }
+    }
+
+    private func resetZoom() {
+        zoomScale = 1.0
+        lastZoomScale = 1.0
+        panOffset = .zero
+        lastPanOffset = .zero
     }
 
     private var placeholderOverlay: some View {
@@ -230,5 +362,206 @@ struct RemoteViewScreen: View {
         let mins = total / 60
         let secs = total % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+}
+
+// MARK: - Fullscreen Immersive WebRTC Viewer
+
+private struct RemoteFullscreenOverlay: View {
+    @ObservedObject var store: AppSessionStore
+    @ObservedObject var remote: RemoteViewClient
+    @Binding var isPresented: Bool
+
+    @State private var showControls = true
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var lastZoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var lastPanOffset: CGSize = .zero
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            #if canImport(WebRTC)
+            if let track = remote.remoteVideoTrack {
+                let unmirror: CGFloat = RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: remote.activeCameraId) ? -1 : 1
+                WebRTCVideoViewRepresentable(videoTrack: track)
+                    .scaleEffect(x: unmirror * zoomScale, y: zoomScale)
+                    .offset(panOffset)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                let next = min(4.0, max(1.0, lastZoomScale * value))
+                                zoomScale = next
+                                if next <= 1.01 {
+                                    panOffset = .zero
+                                    lastPanOffset = .zero
+                                }
+                            }
+                            .onEnded { _ in lastZoomScale = zoomScale }
+                            .simultaneously(with: DragGesture()
+                                .onChanged { value in
+                                    guard zoomScale > 1.05 else { return }
+                                    let limit = 260.0 * (zoomScale - 1.0)
+                                    panOffset = CGSize(
+                                        width: min(limit, max(-limit, lastPanOffset.width + value.translation.width)),
+                                        height: min(limit, max(-limit, lastPanOffset.height + value.translation.height))
+                                    )
+                                }
+                                .onEnded { _ in lastPanOffset = panOffset }
+                            )
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            zoomScale = 1.0
+                            lastZoomScale = 1.0
+                            panOffset = .zero
+                            lastPanOffset = .zero
+                        }
+                    }
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showControls.toggle()
+                        }
+                    }
+            }
+            #endif
+
+            if showControls {
+                VStack {
+                    HStack(spacing: 12) {
+                        Button {
+                            isPresented = false
+                        } label: {
+                            Label("退出全屏", systemImage: "xmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color.black.opacity(0.65), in: Capsule())
+                        }
+
+                        Spacer()
+
+                        if zoomScale > 1.05 {
+                            Button {
+                                withAnimation {
+                                    zoomScale = 1.0
+                                    lastZoomScale = 1.0
+                                    panOffset = .zero
+                                    lastPanOffset = .zero
+                                }
+                            } label: {
+                                Text(String(format: "%.1fx 复位", zoomScale))
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.65), in: Capsule())
+                            }
+                        }
+
+                        if remote.sessionRemainingSec > 0 {
+                            Text(String(format: "%02d:%02d", remote.sessionRemainingSec / 60, remote.sessionRemainingSec % 60))
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.teal)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.65), in: Capsule())
+                        }
+                    }
+                    .padding()
+
+                    Spacer()
+
+                    if let snapMsg = remote.snapshotFeedback {
+                        Text(snapMsg)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.teal.opacity(0.85), in: Capsule())
+                            .padding(.bottom, 6)
+                    }
+
+                    VStack(spacing: 10) {
+                        if !remote.cameras.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(remote.cameras) { cam in
+                                        Button {
+                                            remote.switchCamera(cam)
+                                        } label: {
+                                            Text(cam.name)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(
+                                                    remote.activeCameraId == cam.id ? Color.teal : Color.black.opacity(0.65),
+                                                    in: Capsule()
+                                                )
+                                        }
+                                        .disabled(!cam.isAvailable)
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
+
+                        HStack(spacing: 14) {
+                            Button {
+                                remote.captureSnapshotToPhotos { msg, isErr in
+                                    store.appendLog(msg, isError: isErr)
+                                }
+                            } label: {
+                                Label(remote.isCapturingSnapshot ? "抓拍中…" : "抓拍", systemImage: "camera.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .background(Color.teal, in: Capsule())
+                            }
+                            .disabled(remote.isCapturingSnapshot)
+
+                            Button {
+                                if remote.isTalking {
+                                    remote.stopTalkback()
+                                } else {
+                                    remote.startTalkback()
+                                }
+                            } label: {
+                                Label(remote.isTalking ? "结束喊话" : "喊话", systemImage: remote.isTalking ? "mic.fill" : "mic")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .background(remote.isTalking ? Color.orange : Color.indigo, in: Capsule())
+                            }
+
+                            Button {
+                                remote.toggleRemoteAudio()
+                            } label: {
+                                Image(systemName: remote.remoteAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(11)
+                                    .background(Color.black.opacity(0.65), in: Circle())
+                            }
+                        }
+                    }
+                    .padding(.bottom, 22)
+                }
+                .transition(.opacity)
+            }
+        }
+        .statusBarHidden(true)
+        .onChange(of: remote.phase) { newPhase in
+            if newPhase != .streaming {
+                isPresented = false
+            }
+        }
     }
 }

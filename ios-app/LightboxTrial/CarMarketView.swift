@@ -329,6 +329,10 @@ struct CarMarketView: View {
         }
         .navigationTitle("车机应用市场")
         .searchable(text: $searchText, prompt: "搜索车机音乐、影视或工具")
+        .refreshable {
+            loadMarket()
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
         .onAppear {
             if apps.isEmpty {
                 loadMarket()

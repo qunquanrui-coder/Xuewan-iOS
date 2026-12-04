@@ -1,6 +1,9 @@
 import AVFoundation
+import CoreImage
 import Foundation
+import Photos
 import SwiftUI
+import UIKit
 #if canImport(WebRTC)
 import WebRTC
 #endif
@@ -45,6 +48,8 @@ final class RemoteViewClient: ObservableObject {
     @Published var talkSecondsRemaining: Int = 60
     @Published var talkStatus: String?
     @Published var remoteAudioEnabled: Bool = true
+    @Published var snapshotFeedback: String?
+    @Published var isCapturingSnapshot: Bool = false
 
     @Published var isWebRTCAvailable: Bool = {
         #if canImport(WebRTC)
@@ -176,6 +181,65 @@ final class RemoteViewClient: ObservableObject {
         activeCameraId = camera.id
         statusDetail = "正在切换至「\(camera.name)」…"
         ws.send(.string(msg)) { _ in }
+    }
+
+    /// Captures a crisp native-resolution frame directly from the live WebRTC video track and saves it to Photos.
+    func captureSnapshotToPhotos(onLog: ((String, Bool) -> Void)? = nil) {
+        guard !isCapturingSnapshot else { return }
+        #if canImport(WebRTC)
+        guard let track = remoteVideoTrack else {
+            snapshotFeedback = "当前暂无视频画面，请等待画面加载后再抓拍。"
+            return
+        }
+        isCapturingSnapshot = true
+        snapshotFeedback = "正在抓拍当前视角画面…"
+        let shouldUnmirror = RemoteCameraInfo.requiresHorizontalUnmirror(cameraId: activeCameraId)
+
+        let tap = WebRTCFrameSnapshotTap(unmirrorHorizontally: shouldUnmirror)
+        track.add(tap)
+
+        Task { [weak self] in
+            let captured = await tap.captureNextFrame(timeoutSeconds: 2.0)
+            await MainActor.run {
+                track.remove(tap)
+            }
+            guard let self else { return }
+            guard let image = captured else {
+                await MainActor.run {
+                    self.isCapturingSnapshot = false
+                    self.snapshotFeedback = "抓拍超时，请稍后再试。"
+                }
+                return
+            }
+            let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard auth == .authorized || auth == .limited else {
+                await MainActor.run {
+                    self.isCapturingSnapshot = false
+                    self.snapshotFeedback = "未获得相册写入权限，请在系统设置中允许「添加照片」。"
+                }
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                await MainActor.run {
+                    self.isCapturingSnapshot = false
+                    self.snapshotFeedback = "已保存高清抓拍到系统相册。"
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    onLog?("远程查看抓拍已保存到相册（\(Int(image.size.width))×\(Int(image.size.height))）。", false)
+                }
+            } catch {
+                await MainActor.run {
+                    self.isCapturingSnapshot = false
+                    self.snapshotFeedback = "保存相册失败：\(error.localizedDescription)"
+                    onLog?("远程查看抓拍保存失败：\(error.localizedDescription)", true)
+                }
+            }
+        }
+        #else
+        snapshotFeedback = "当前构建未包含 WebRTC 视频渲染模块。"
+        #endif
     }
 
     func requestCameraList() {
@@ -875,6 +939,137 @@ struct WebRTCVideoViewRepresentable: UIViewRepresentable {
 
     final class Coordinator {
         var attachedTrack: RTCVideoTrack?
+    }
+}
+
+/// On-demand single-frame RTCVideoRenderer tap for crisp, non-black Metal WebRTC snapshots.
+final class WebRTCFrameSnapshotTap: NSObject, RTCVideoRenderer {
+    private let unmirrorHorizontally: Bool
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<UIImage?, Never>?
+    private var captured = false
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    init(unmirrorHorizontally: Bool) {
+        self.unmirrorHorizontally = unmirrorHorizontally
+    }
+
+    func captureNextFrame(timeoutSeconds: Double) async -> UIImage? {
+        await withCheckedContinuation { cont in
+            lock.lock()
+            if captured {
+                lock.unlock()
+                cont.resume(returning: nil)
+                return
+            }
+            self.continuation = cont
+            lock.unlock()
+
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
+                self?.finish(with: nil)
+            }
+        }
+    }
+
+    func setSize(_ size: CGSize) {}
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard let frame else { return }
+        lock.lock()
+        guard !captured, continuation != nil else {
+            lock.unlock()
+            return
+        }
+        captured = true
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+
+        let image = makeUIImage(from: frame)
+        cont?.resume(returning: image)
+    }
+
+    private func finish(with image: UIImage?) {
+        lock.lock()
+        guard !captured else {
+            lock.unlock()
+            return
+        }
+        captured = true
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: image)
+    }
+
+    private func makeUIImage(from frame: RTCVideoFrame) -> UIImage? {
+        var ciImage: CIImage?
+        if let cvBuffer = frame.buffer as? RTCCVPixelBuffer {
+            ciImage = CIImage(cvPixelBuffer: cvBuffer.pixelBuffer)
+        } else {
+            let i420 = frame.buffer.toI420()
+            let width = Int(i420.width)
+            let height = Int(i420.height)
+            if width > 0, height > 0 {
+                var pb: CVPixelBuffer?
+                let attrs: [CFString: Any] = [
+                    kCVPixelBufferCGImageCompatibilityKey: true,
+                    kCVPixelBufferCGBitmapContextCompatibilityKey: true
+                ]
+                if CVPixelBufferCreate(
+                    kCFAllocatorDefault,
+                    width,
+                    height,
+                    kCVPixelFormatType_420YpCbCr8Planar,
+                    attrs as CFDictionary,
+                    &pb
+                ) == kCVReturnSuccess, let pixelBuffer = pb {
+                    CVPixelBufferLockBaseAddress(pixelBuffer, [])
+                    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+                    let dstY = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0)
+                    let dstU = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1)
+                    let dstV = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 2)
+                    let dstStrideY = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+                    let dstStrideU = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
+                    let dstStrideV = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 2)
+                    if let dstY, let dstU, let dstV {
+                        let srcStrideY = Int(i420.strideY)
+                        let srcStrideU = Int(i420.strideU)
+                        let srcStrideV = Int(i420.strideV)
+                        for row in 0..<height {
+                            memcpy(dstY.advanced(by: row * dstStrideY), i420.dataY.advanced(by: row * srcStrideY), min(width, min(dstStrideY, srcStrideY)))
+                        }
+                        let chromaH = (height + 1) / 2
+                        let chromaW = (width + 1) / 2
+                        for row in 0..<chromaH {
+                            memcpy(dstU.advanced(by: row * dstStrideU), i420.dataU.advanced(by: row * srcStrideU), min(chromaW, min(dstStrideU, srcStrideU)))
+                            memcpy(dstV.advanced(by: row * dstStrideV), i420.dataV.advanced(by: row * srcStrideV), min(chromaW, min(dstStrideV, srcStrideV)))
+                        }
+                        ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+                    }
+                }
+            }
+        }
+        guard var image = ciImage else { return nil }
+        switch frame.rotation {
+        case ._90:
+            image = image.oriented(.right)
+        case ._180:
+            image = image.oriented(.down)
+        case ._270:
+            image = image.oriented(.left)
+        default:
+            break
+        }
+        if unmirrorHorizontally {
+            image = image.oriented(.upMirrored)
+        }
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0,
+              let cgImage = ciContext.createCGImage(image, from: extent) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
     }
 }
 #endif

@@ -33,6 +33,11 @@ final class VehicleControlClient: ObservableObject {
     @Published var builtinLights: [BuiltinLightPreset] = []
     @Published var vehicleState: [String: String] = [:]
     @Published var vehicleTelemetry: VehicleTelemetrySnapshot = .empty
+    @Published var telemetryMetrics: VehicleTelemetryNumericMetrics = .empty
+    @Published var telemetryHistory: [VehicleTelemetryDailyRecord] = []
+    @Published var alertThresholds: VehicleAlertThresholds = VehicleAlertThresholds.load() {
+        didSet { alertThresholds.save() }
+    }
     @Published var lastVehicleInfoUpdatedAt: Date?
     @Published var isShowingCachedTelemetry: Bool = false
     @Published var pendingCommandLabel: String?
@@ -67,6 +72,8 @@ final class VehicleControlClient: ObservableObject {
         builtinLights = []
         vehicleState = [:]
         vehicleTelemetry = .empty
+        telemetryMetrics = .empty
+        telemetryHistory = []
         lastVehicleInfoUpdatedAt = nil
         isShowingCachedTelemetry = false
         lastFeedback = nil
@@ -547,12 +554,16 @@ final class VehicleControlClient: ObservableObject {
 
     /// Loads last-known vehicle telemetry from disk so the dashboard stays informative while the car is asleep.
     func loadCachedTelemetry(for bindingId: String) {
+        if telemetryHistory.isEmpty {
+            telemetryHistory = VehicleTelemetryHistoryStore.load(for: bindingId)
+        }
         guard vehicleTelemetry.isEmpty else { return }
         guard let data = UserDefaults.standard.data(forKey: Self.telemetryCacheKey(for: bindingId)),
               let cached = try? JSONDecoder().decode([String: String].self, from: data),
               !cached.isEmpty else { return }
         vehicleState = cached
         vehicleTelemetry = VehicleTelemetrySnapshot.parse(from: cached)
+        telemetryMetrics = VehicleTelemetryNumericMetrics.parse(from: cached)
         let ts = UserDefaults.standard.double(forKey: Self.telemetryCacheTimestampKey(for: bindingId))
         if ts > 0 {
             lastVehicleInfoUpdatedAt = Date(timeIntervalSince1970: ts)
@@ -564,14 +575,21 @@ final class VehicleControlClient: ObservableObject {
         guard !flat.isEmpty else { return }
         vehicleState.merge(flat) { _, new in new }
         vehicleTelemetry = VehicleTelemetrySnapshot.parse(from: vehicleState)
+        telemetryMetrics = VehicleTelemetryNumericMetrics.parse(from: vehicleState)
         let now = Date()
         lastVehicleInfoUpdatedAt = now
         isShowingCachedTelemetry = false
         if let bindingId = activeBindingId,
-           !vehicleTelemetry.isEmpty,
-           let encoded = try? JSONEncoder().encode(vehicleState) {
-            UserDefaults.standard.set(encoded, forKey: Self.telemetryCacheKey(for: bindingId))
-            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.telemetryCacheTimestampKey(for: bindingId))
+           !vehicleTelemetry.isEmpty {
+            if let encoded = try? JSONEncoder().encode(vehicleState) {
+                UserDefaults.standard.set(encoded, forKey: Self.telemetryCacheKey(for: bindingId))
+                UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.telemetryCacheTimestampKey(for: bindingId))
+            }
+            telemetryHistory = VehicleTelemetryHistoryStore.recordSnapshot(
+                bindingId: bindingId,
+                flatState: vehicleState,
+                date: now
+            )
         }
     }
 

@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import CryptoKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -89,8 +90,60 @@ struct LightStudioTemplate: Identifiable {
         .init(id: "thanks", title: "谢谢让行", workName: "谢谢让行", frontText: "谢谢让行", frontColor: "amber", rearText: "感谢礼让", rearColor: "amber", motion: .still, kind: .staticImage),
         .init(id: "novice", title: "新手上路", workName: "新手多关照", frontText: "LYNK & CO 900", frontColor: "cyan", rearText: "新手多关照", rearColor: "amber", motion: .scrollLeft, kind: .dynamicVideo),
         .init(id: "baby", title: "宝宝在车内", workName: "宝宝在车内", frontText: "BABY IN CAR", frontColor: "green", rearText: "宝宝在车内", rearColor: "green", motion: .pulse, kind: .dynamicVideo),
-        .init(id: "parking", title: "临时停车", workName: "临时停靠", frontText: "临时停靠 · 马上回来", frontColor: "white", rearText: "马上挪车", rearColor: "red", motion: .scrollLeft, kind: .dynamicVideo)
+        .init(id: "parking", title: "临时停车", workName: "临时停靠", frontText: "临时停靠 · 马上回来", frontColor: "white", rearText: "马上挪车", rearColor: "red", motion: .scrollLeft, kind: .dynamicVideo),
+        .init(id: "newyear", title: "新年快乐", workName: "新年快乐", frontText: "HAPPY NEW YEAR", frontColor: "red", rearText: "新年快乐", rearColor: "amber", motion: .rainbow, kind: .dynamicVideo),
+        .init(id: "birthday", title: "生日快乐", workName: "生日快乐", frontText: "HAPPY BIRTHDAY", frontColor: "purple", rearText: "生日快乐", rearColor: "purple", motion: .rainbow, kind: .dynamicVideo),
+        .init(id: "club", title: "车友打招呼", workName: "领克900车友", frontText: "HI LYNK 900", frontColor: "cyan", rearText: "领克 900", rearColor: "cyan", motion: .scrollLeft, kind: .dynamicVideo),
+        .init(id: "charging", title: "充电中勿拔枪", workName: "充电中", frontText: "CHARGING · 900", frontColor: "green", rearText: "充电中", rearColor: "green", motion: .pulse, kind: .dynamicVideo)
     ]
+}
+
+enum LightStudioGIFDecoder {
+    struct DecodedGIF {
+        let frames: [UIImage]
+        let totalDuration: Double
+    }
+
+    static func decode(data: Data, maxFrames: Int = 120, maxPixelSize: Int = 420) -> DecodedGIF? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return nil }
+
+        let strideStep = max(1, count / maxFrames)
+        var frames: [UIImage] = []
+        var totalDuration: Double = 0
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+
+        var idx = 0
+        while idx < count && frames.count < maxFrames {
+            autoreleasepool {
+                if let cg = CGImageSourceCreateThumbnailAtIndex(source, idx, options as CFDictionary) {
+                    frames.append(UIImage(cgImage: cg))
+                    totalDuration += frameDelay(source: source, index: idx) * Double(strideStep)
+                }
+            }
+            idx += strideStep
+        }
+
+        guard frames.count > 1 else { return nil }
+        return DecodedGIF(frames: frames, totalDuration: max(0.5, totalDuration))
+    }
+
+    private static func frameDelay(source: CGImageSource, index: Int) -> Double {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+              let gifProps = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] else {
+            return 0.1
+        }
+        let unclamped = gifProps[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+        let clamped = gifProps[kCGImagePropertyGIFDelayTime] as? Double
+        let delay = unclamped ?? clamped ?? 0.1
+        return delay < 0.02 ? 0.1 : delay
+    }
 }
 
 struct LightStudioSideConfig {
@@ -100,6 +153,8 @@ struct LightStudioSideConfig {
     var motion: LightStudioMotion = .still
     var rearLayout: LightStudioRearLayout = .sameBothSides
     var image: UIImage? = nil
+    var gifFrames: [UIImage] = []
+    var gifTotalDuration: Double = 0
     var imageRevision: Int = 0
     var imageScale: CGFloat = 1.0
     var panX: CGFloat = 0.0
@@ -112,6 +167,16 @@ struct LightStudioSideConfig {
     var videoPreviewFrame: UIImage? = nil
     var videoPreviewBlackout: Bool = false
 
+    var isAnimatedGIF: Bool { gifFrames.count > 1 }
+
+    func gifFrame(atProgress progress: Double) -> UIImage? {
+        guard !gifFrames.isEmpty else { return nil }
+        let norm = progress.truncatingRemainder(dividingBy: 1.0)
+        let positive = norm < 0 ? norm + 1.0 : norm
+        let idx = min(gifFrames.count - 1, max(0, Int(floor(positive * Double(gifFrames.count)))))
+        return gifFrames[idx]
+    }
+
     var accentUIColor: UIColor {
         LightStudioColorPreset.all.first(where: { $0.id == colorPresetId })?.uiColor ?? .cyan
     }
@@ -121,7 +186,7 @@ struct LightStudioSideConfig {
         let pxMilli = Int((panX * 1000).rounded())
         let pyMilli = Int((panY * 1000).rounded())
         let startDeci = Int((videoStartTime * 10).rounded())
-        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(rearLayout.rawValue)|\(imageRevision)|\(scaleMilli):\(pxMilli):\(pyMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
+        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(rearLayout.rawValue)|\(imageRevision):G\(gifFrames.count)|\(scaleMilli):\(pxMilli):\(pyMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
     }
 }
 
@@ -133,6 +198,7 @@ final class LightStudioDraftStore: ObservableObject {
     @Published var editingSide = 0
     @Published var frontConfig = LightStudioSideConfig(mode: .text, text: "LYNK & CO 900", colorPresetId: "cyan", motion: .still, rearLayout: .fullStrip)
     @Published var rearConfig = LightStudioSideConfig(mode: .text, text: "LIGHTBOX", colorPresetId: "red", motion: .still, rearLayout: .sameBothSides)
+    @Published var savedWorks: [LightStudioSavedWork] = LightStudioSavedWorkStore.load()
     @Published var readyPackage: ReadyLightStudioPackage?
     @Published var exportStatus: String?
     @Published var exportIsError = false
@@ -157,14 +223,74 @@ final class LightStudioDraftStore: ObservableObject {
         frontConfig.text = tpl.frontText
         frontConfig.colorPresetId = tpl.frontColor
         frontConfig.motion = tpl.motion
+        frontConfig.gifFrames = []
         rearConfig.mode = .text
         rearConfig.text = tpl.rearText
         rearConfig.colorPresetId = tpl.rearColor
         rearConfig.motion = tpl.motion
         rearConfig.rearLayout = .sameBothSides
+        rearConfig.gifFrames = []
         readyPackage = nil
         exportIsError = false
         exportStatus = "已套用「\(tpl.title)」模板，可直接调整文字颜色后生成灯语包。"
+    }
+
+    func saveCurrentWorkToLibrary() {
+        let trimmed = workName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            exportIsError = true
+            exportStatus = "请先填写作品名称再保存到收藏夹。"
+            return
+        }
+        let work = LightStudioSavedWork(
+            workName: trimmed,
+            workKindRaw: workKind.rawValue,
+            duration: duration,
+            front: .init(
+                modeRaw: frontConfig.mode == .off ? LightStudioSideMode.off.rawValue : LightStudioSideMode.text.rawValue,
+                text: frontConfig.text,
+                colorPresetId: frontConfig.colorPresetId,
+                motionRaw: frontConfig.motion.rawValue,
+                rearLayoutRaw: frontConfig.rearLayout.rawValue
+            ),
+            rear: .init(
+                modeRaw: rearConfig.mode == .off ? LightStudioSideMode.off.rawValue : LightStudioSideMode.text.rawValue,
+                text: rearConfig.text,
+                colorPresetId: rearConfig.colorPresetId,
+                motionRaw: rearConfig.motion.rawValue,
+                rearLayoutRaw: rearConfig.rearLayout.rawValue
+            )
+        )
+        let hasMedia = (frontConfig.mode == .image || frontConfig.mode == .video || rearConfig.mode == .image || rearConfig.mode == .video)
+        savedWorks = LightStudioSavedWorkStore.save(work)
+        exportIsError = false
+        exportStatus = hasMedia
+            ? "已收藏文字与排版方案「\(trimmed)」（本地相册图片/视频需在载入后重新选取）。"
+            : "已收藏灯语方案「\(trimmed)」（共 \(savedWorks.count) 个收藏），可随时一键切换。"
+    }
+
+    func loadSavedWork(_ work: LightStudioSavedWork) {
+        workName = work.workName
+        workKind = LightStudioWorkKind(rawValue: work.workKindRaw) ?? .staticImage
+        duration = work.duration
+        frontConfig.mode = LightStudioSideMode(rawValue: work.front.modeRaw) ?? .text
+        frontConfig.text = work.front.text
+        frontConfig.colorPresetId = work.front.colorPresetId
+        frontConfig.motion = LightStudioMotion(rawValue: work.front.motionRaw) ?? .still
+        frontConfig.gifFrames = []
+        rearConfig.mode = LightStudioSideMode(rawValue: work.rear.modeRaw) ?? .text
+        rearConfig.text = work.rear.text
+        rearConfig.colorPresetId = work.rear.colorPresetId
+        rearConfig.motion = LightStudioMotion(rawValue: work.rear.motionRaw) ?? .still
+        rearConfig.rearLayout = LightStudioRearLayout(rawValue: work.rear.rearLayoutRaw) ?? .sameBothSides
+        rearConfig.gifFrames = []
+        readyPackage = nil
+        exportIsError = false
+        exportStatus = "已载入收藏方案「\(work.workName)」。"
+    }
+
+    func deleteSavedWork(id: String) {
+        savedWorks = LightStudioSavedWorkStore.delete(id: id)
     }
 }
 
@@ -316,9 +442,14 @@ enum LightStudioRenderer {
                 if config.mode == .video && (forceBlackVideoFrame || (videoFrameOverride == nil && config.videoPreviewBlackout)) {
                     return
                 }
-                let sourceImage: UIImage? = (config.mode == .video)
-                    ? (videoFrameOverride ?? config.videoPreviewFrame)
-                    : config.image
+                let sourceImage: UIImage?
+                if config.mode == .video {
+                    sourceImage = videoFrameOverride ?? config.videoPreviewFrame
+                } else if config.isAnimatedGIF {
+                    sourceImage = config.gifFrame(atProgress: progress) ?? config.image
+                } else {
+                    sourceImage = config.image
+                }
                 guard let img = sourceImage else { return }
                 let imgSize = img.size
                 guard imgSize.width > 0, imgSize.height > 0 else { return }

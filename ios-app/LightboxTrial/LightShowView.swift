@@ -341,6 +341,15 @@ struct LightShowView: View {
             }
         }
         .searchable(text: $searchText, prompt: "搜索灯语名称或来源")
+        .refreshable {
+            guard store.boundVehicle != nil else { return }
+            if control.phase.isReady {
+                control.refreshLightLibrary()
+            } else {
+                store.connectVehicleControl()
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
         .confirmationDialog(
             "确认在车机播放灯语？",
             isPresented: Binding(

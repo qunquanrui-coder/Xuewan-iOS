@@ -39,6 +39,13 @@ struct CommunityServicesView: View {
             }
         }
         .navigationTitle("公告与车机服务")
+        .refreshable {
+            store.refreshAnnouncements()
+            if store.boundVehicle != nil {
+                store.refreshPedestrianAlert()
+            }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
         .onAppear {
             let now = Date()
             let canAutoRefresh = lastAutoRefreshAt.map { now.timeIntervalSince($0) > 30 } ?? true

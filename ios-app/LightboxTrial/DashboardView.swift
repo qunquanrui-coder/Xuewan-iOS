@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DashboardView: View {
     @ObservedObject var store: AppSessionStore
@@ -16,6 +17,14 @@ struct DashboardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     vehicleHeroCard
+
+                    if store.boundVehicle != nil {
+                        DashboardEnergyPreviewCard(control: store.vehicleControl) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            store.remoteHubTab = 3
+                            onNavigate(.vehicleInfo)
+                        }
+                    }
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("快捷入口")
@@ -121,6 +130,21 @@ struct DashboardView: View {
                 .padding()
             }
             .background(Color(.systemGroupedBackground))
+            .refreshable {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if store.boundVehicle != nil {
+                    store.syncBoundVehicleStatus()
+                    if store.vehicleControl.phase.isReady {
+                        store.vehicleControl.requestVehicleInfoStatus()
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            .onAppear {
+                if let vehicle = store.boundVehicle {
+                    store.vehicleControl.loadCachedTelemetry(for: vehicle.bindingId)
+                }
+            }
             .navigationTitle("车机连接")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -319,7 +343,11 @@ struct DashboardView: View {
             }
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+        )
     }
 
     private var adbStatusSummaryCard: some View {
@@ -383,6 +411,53 @@ private struct VehicleInfoQuickCard: View {
     }
 }
 
+private struct DashboardEnergyPreviewCard: View {
+    @ObservedObject var control: VehicleControlClient
+    let onOpen: () -> Void
+
+    var body: some View {
+        let hasMetrics = control.telemetryMetrics.totalRangeKm != nil
+            || control.telemetryMetrics.evRangeKm != nil
+            || control.telemetryMetrics.batterySocPct != nil
+        if hasMetrics {
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 6) {
+                    VehicleDualEnergyCard(
+                        snapshot: control.vehicleTelemetry,
+                        metrics: control.telemetryMetrics,
+                        thresholds: control.alertThresholds
+                    )
+                    HStack {
+                        let alerts = control.alertThresholds.evaluateAlerts(
+                            metrics: control.telemetryMetrics,
+                            tires: control.vehicleTelemetry.tires
+                        )
+                        if let first = alerts.first {
+                            Label("\(first.title)（共 \(alerts.count) 项）", systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        } else if control.isShowingCachedTelemetry {
+                            Label("显示最近一次车况缓存 · 点击刷新", systemImage: "clock.arrow.circlepath")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Label("点击查看四轮胎压、油电占比与趋势图表", systemImage: "chart.line.uptrend.xyaxis")
+                                .font(.caption2)
+                                .foregroundStyle(.teal)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 6)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 private struct QuickActionCard: View {
     let title: String
     let subtitle: String
@@ -391,13 +466,19 @@ private struct QuickActionCard: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: systemImage)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 38, height: 38)
-                    .background(accent, in: RoundedRectangle(cornerRadius: 10))
+                    .background(
+                        LinearGradient(colors: [accent, accent.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -411,7 +492,11 @@ private struct QuickActionCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
     }

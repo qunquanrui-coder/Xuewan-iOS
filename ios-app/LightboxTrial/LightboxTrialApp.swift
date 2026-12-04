@@ -146,6 +146,19 @@ private struct AdaptiveRootView: View {
                 navigate(to: destination)
             }
         }
+        .onAppear {
+            if let pending = AppIntentNavigationBridge.consumePendingTarget() {
+                handleAppIntentRoute(pending)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .appIntentNavigate)) { note in
+            if let pending = AppIntentNavigationBridge.consumePendingTarget() {
+                handleAppIntentRoute(pending)
+            } else if let raw = note.userInfo?["target"] as? String,
+                      let target = AppIntentRouteTarget(rawValue: raw) {
+                handleAppIntentRoute(target)
+            }
+        }
         .onChange(of: horizontalSizeClass) { newSizeClass in
             if newSizeClass == .regular {
                 if showCarAppsSheet {
@@ -177,6 +190,23 @@ private struct AdaptiveRootView: View {
             default:
                 break
             }
+        }
+    }
+
+    private func handleAppIntentRoute(_ target: AppIntentRouteTarget) {
+        switch target {
+        case .vehicleInfo:
+            store.remoteHubTab = 3
+            navigate(to: .vehicleInfo)
+        case .remoteView:
+            store.remoteHubTab = 1
+            navigate(to: .remote)
+        case .lightStudio:
+            store.remoteHubTab = 2
+            navigate(to: .lightStudio)
+        case .lightShow:
+            store.remoteHubTab = 0
+            navigate(to: .remote)
         }
     }
 

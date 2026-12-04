@@ -34,6 +34,7 @@ struct LightStudioView: View {
         Form {
             previewSection
             templatesSection
+            savedWorksSection
             metadataSection
             sideEditorSection
             exportAndSendSection
@@ -192,7 +193,7 @@ struct LightStudioView: View {
         }
     }
 
-    // MARK: - One-Click Templates
+    // MARK: - One-Click Templates & Saved Works Favorites
 
     private var templatesSection: some View {
         Section("一键场景模板") {
@@ -200,6 +201,7 @@ struct LightStudioView: View {
                 HStack(spacing: 8) {
                     ForEach(LightStudioTemplate.presets) { tpl in
                         Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             studio.applyTemplate(tpl)
                         } label: {
                             Label(tpl.title, systemImage: "sparkles")
@@ -211,6 +213,70 @@ struct LightStudioView: View {
                 }
                 .padding(.vertical, 2)
             }
+        }
+    }
+
+    private var savedWorksSection: some View {
+        Section {
+            HStack {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    studio.saveCurrentWorkToLibrary()
+                } label: {
+                    Label("收藏当前方案到我的作品库", systemImage: "bookmark.fill")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(.indigo)
+                Spacer()
+                if !studio.savedWorks.isEmpty {
+                    Text("\(studio.savedWorks.count) 个收藏")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if !studio.savedWorks.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(studio.savedWorks) { saved in
+                            HStack(spacing: 6) {
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    studio.loadSavedWork(saved)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "star.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                        Text(saved.workName)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    studio.deleteSavedWork(id: saved.id)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("我的灯语收藏夹")
+        } footer: {
+            Text("可保存多个常用文字/模板方案（如临时停靠、节日祝福、车友暗号），随时一键切换并生成推送。")
         }
     }
 
@@ -305,12 +371,21 @@ struct LightStudioView: View {
             } else if sideBinding.wrappedValue.mode == .image {
                 if isRear {
                     PhotosPicker(selection: $rearPhotoItem, matching: .images) {
-                        Label(studio.rearConfig.image == nil ? "从相册选择后灯图片" : "更换后灯图片", systemImage: "photo")
+                        Label(studio.rearConfig.image == nil ? "从相册选择后灯图片 / GIF 动图" : "更换后灯图片 / GIF 动图", systemImage: "photo")
                     }
                 } else {
                     PhotosPicker(selection: $frontPhotoItem, matching: .images) {
-                        Label(studio.frontConfig.image == nil ? "从相册选择前灯图片" : "更换前灯图片", systemImage: "photo")
+                        Label(studio.frontConfig.image == nil ? "从相册选择前灯图片 / GIF 动图" : "更换前灯图片 / GIF 动图", systemImage: "photo")
                     }
+                }
+
+                if sideBinding.wrappedValue.isAnimatedGIF {
+                    Label(
+                        "已载入 GIF 动图（\(sideBinding.wrappedValue.gifFrames.count) 帧，约 \(String(format: "%.1f", sideBinding.wrappedValue.gifTotalDuration))s），将逐帧编码为动态灯语",
+                        systemImage: "sparkles.tv"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.teal)
                 }
 
                 mediaFramingSliders(sideBinding)
@@ -489,16 +564,30 @@ struct LightStudioView: View {
     private func loadPhoto(_ item: PhotosPickerItem?, isRear: Bool) {
         guard let item else { return }
         Task {
-            if let data = try? await item.loadTransferable(type: Data.self),
-               let img = UIImage(data: data) {
-                await MainActor.run {
-                    if isRear {
-                        studio.rearConfig.image = img
-                        studio.rearConfig.imageRevision += 1
-                    } else {
-                        studio.frontConfig.image = img
-                        studio.frontConfig.imageRevision += 1
-                    }
+            guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+            let decodedGIF = await Task.detached(priority: .userInitiated) {
+                LightStudioGIFDecoder.decode(data: data)
+            }.value
+            let staticImg = decodedGIF?.frames.first ?? UIImage(data: data)
+            guard let img = staticImg else { return }
+            await MainActor.run {
+                if isRear {
+                    studio.rearConfig.image = img
+                    studio.rearConfig.gifFrames = decodedGIF?.frames ?? []
+                    studio.rearConfig.gifTotalDuration = decodedGIF?.totalDuration ?? 0
+                    studio.rearConfig.imageRevision += 1
+                } else {
+                    studio.frontConfig.image = img
+                    studio.frontConfig.gifFrames = decodedGIF?.frames ?? []
+                    studio.frontConfig.gifTotalDuration = decodedGIF?.totalDuration ?? 0
+                    studio.frontConfig.imageRevision += 1
+                }
+                if let gif = decodedGIF {
+                    studio.workKind = .dynamicVideo
+                    isPlayingPreview = true
+                    studio.exportIsError = false
+                    studio.exportStatus = "已导入 GIF 动图（\(gif.frames.count) 帧），已自动切换为动态灯语模式。"
+                    store.appendLog("灯语创作导入\(isRear ? "后灯" : "前灯") GIF 动图（\(gif.frames.count) 帧）。")
                 }
             }
         }

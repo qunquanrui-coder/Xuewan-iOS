@@ -546,4 +546,127 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertNil(tires["rr"]?.pressure)
         XCTAssertEqual(tires["rr"]?.status, "偏低 / 低")
     }
+
+    func testVehicleTelemetryNumericMetricsAndPowertrainShare() {
+        let flat: [String: String] = [
+            "battery.high_voltage.display_soc_pct": "68",
+            "battery.high_voltage.cell_delta_mv": "26.9999",
+            "battery.low_voltage.voltage_v": "13.625",
+            "battery.low_voltage.soh_pct": "93.9",
+            "owner_insights.low_voltage_lifetime.internal_resistance_mohm": "6.9",
+            "trip.range.electric_km": "135",
+            "trip.range.fuel_km": "675",
+            "trip.range.combined_km": "810",
+            "trip.fuel.level_pct": "88",
+            "trip.fuel.level_l": "49",
+            "trip.trip.total_odometer_km": "20173.1",
+            "trip.trip.electric_total_km": "13999",
+            "trip.trip.engine_total_km": "6174",
+            "tires.front_left.pressure_kpa": "270.481",
+            "tires.front_right.pressure_kpa": "220.0"
+        ]
+        let metrics = VehicleTelemetryNumericMetrics.parse(from: flat)
+        XCTAssertEqual(metrics.batterySocPct, 68)
+        XCTAssertEqual(metrics.evRangeKm, 135)
+        XCTAssertEqual(metrics.fuelRangeKm, 675)
+        XCTAssertEqual(metrics.totalRangeKm, 810)
+        XCTAssertEqual(metrics.fuelPct, 88)
+        XCTAssertEqual(metrics.fuelLiters, 49)
+        XCTAssertEqual(metrics.odometerKm, 20173.1)
+        XCTAssertEqual(metrics.lowVoltageV, 13.625)
+        XCTAssertEqual(metrics.lowVoltageSohPct, 93.9)
+        XCTAssertEqual(metrics.lowVoltageResistanceMohm, 6.9)
+        XCTAssertEqual(metrics.tirePressuresBar["fl"], 2.70)
+        XCTAssertEqual(metrics.tirePressuresBar["fr"], 2.20)
+
+        let share = metrics.powertrainShare
+        XCTAssertNotNil(share)
+        XCTAssertEqual(share?.evPercentText, "69.4%")
+        XCTAssertEqual(share?.enginePercentText, "30.6%")
+    }
+
+    func testVehicleAlertThresholdsEvaluation() {
+        let thresholds = VehicleAlertThresholds(
+            enabled: true,
+            minTirePressureBar: 2.30,
+            maxTirePressureBar: 3.10,
+            minLowVoltageV: 12.2,
+            minEvRangeKm: 30,
+            minFuelPct: 15
+        )
+        XCTAssertEqual(thresholds.tireSeverity(pressureBar: 2.70, rawStatus: "正常"), .normal)
+        XCTAssertEqual(thresholds.tireSeverity(pressureBar: 2.15, rawStatus: "正常"), .warning)
+        XCTAssertEqual(thresholds.tireSeverity(pressureBar: 1.90, rawStatus: "正常"), .critical)
+        XCTAssertEqual(thresholds.tireSeverity(pressureBar: 2.70, rawStatus: "快速漏气"), .critical)
+
+        let flat: [String: String] = [
+            "battery.low_voltage.voltage_v": "11.8",
+            "trip.range.electric_km": "20",
+            "trip.fuel.level_pct": "10",
+            "tires.front_left.pressure_kpa": "215"
+        ]
+        let snap = VehicleTelemetrySnapshot.parse(from: flat)
+        let metrics = VehicleTelemetryNumericMetrics.parse(from: flat)
+        let alerts = thresholds.evaluateAlerts(metrics: metrics, tires: snap.tires)
+        XCTAssertEqual(Set(alerts.map(\.id)), ["tire_fl", "lv_voltage", "ev_range", "fuel_pct"])
+
+        var disabled = thresholds
+        disabled.enabled = false
+        XCTAssertTrue(disabled.evaluateAlerts(metrics: metrics, tires: snap.tires).isEmpty)
+    }
+
+    func testVehicleTelemetryHistoryStoreUpsertMergeAndPrune() {
+        let day1 = VehicleTelemetryDailyRecord(day: "2026-12-01", odometerKm: 20000, cellDeltaMv: 24, lowVoltageSohPct: 94.5)
+        let day1Partial = VehicleTelemetryDailyRecord(day: "2026-12-01", odometerKm: 20050, lowVoltageV: 13.7)
+        let merged = VehicleTelemetryHistoryStore.upsert(existing: [day1], adding: day1Partial)
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].odometerKm, 20050)
+        XCTAssertEqual(merged[0].cellDeltaMv, 24) // preserved from earlier today
+        XCTAssertEqual(merged[0].lowVoltageV, 13.7)
+
+        // Car history seed extraction
+        let seeds = VehicleTelemetryHistoryStore.seedRecordsFromCarHistory(flatState: [
+            "history.oldest.day": "2026-11-28",
+            "history.oldest.odometer_km": "19800",
+            "history.oldest.low_voltage_soh_pct": "95.0"
+        ])
+        XCTAssertEqual(seeds.count, 1)
+        XCTAssertEqual(seeds[0].day, "2026-11-28")
+
+        // Retention pruning
+        var many: [VehicleTelemetryDailyRecord] = []
+        for idx in 1...10 {
+            let rec = VehicleTelemetryDailyRecord(day: String(format: "2026-11-%02d", idx), odometerKm: Double(10000 + idx))
+            many = VehicleTelemetryHistoryStore.upsert(existing: many, adding: rec, maxDays: 5)
+        }
+        XCTAssertEqual(many.count, 5)
+        XCTAssertEqual(many.first?.day, "2026-11-06")
+        XCTAssertEqual(many.last?.day, "2026-11-10")
+    }
+
+    func testLightStudioSavedWorkStoreCRUD() {
+        let suiteName = "test.lightstudio.savedworks.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let side = LightStudioSavedSide(modeRaw: "text", text: "LYNK 900", colorPresetId: "cyan", motionRaw: "pulse", rearLayoutRaw: "same_both")
+        let work1 = LightStudioSavedWork(workName: "临时停靠", workKindRaw: "video", duration: 5.0, front: side, rear: side)
+        let work2 = LightStudioSavedWork(workName: "节日祝福", workKindRaw: "image", duration: 2.5, front: side, rear: side)
+        _ = LightStudioSavedWorkStore.save(work1, to: defaults)
+        var list = LightStudioSavedWorkStore.save(work2, to: defaults)
+        XCTAssertEqual(list.count, 2)
+
+        // Replacing same name updates without duplicating
+        let work1Updated = LightStudioSavedWork(workName: "临时停靠", workKindRaw: "video", duration: 10.0, front: side, rear: side)
+        list = LightStudioSavedWorkStore.save(work1Updated, to: defaults)
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list.first(where: { $0.workName == "临时停靠" })?.duration, 10.0)
+
+        list = LightStudioSavedWorkStore.delete(id: work2.id, from: defaults)
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list[0].workName, "临时停靠")
+    }
 }
