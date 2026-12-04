@@ -103,9 +103,10 @@ struct VehicleInfoView: View {
                     .foregroundStyle(control.lastFeedbackIsError ? Color.red : Color.teal)
             }
 
+            let isMatchedReady = control.phase.isReady && control.connectedBindingId == vehicle.bindingId
             HStack(spacing: 10) {
                 Button {
-                    if control.phase.isReady {
+                    if isMatchedReady {
                         control.requestVehicleInfoStatus()
                     } else {
                         store.connectVehicleControl()
@@ -118,7 +119,7 @@ struct VehicleInfoView: View {
                         } else {
                             Image(systemName: "arrow.clockwise")
                         }
-                        Text(control.phase.isReady ? "刷新车辆信息" : "连接并读取车辆信息")
+                        Text(isMatchedReady ? "刷新车辆信息" : "连接并读取车辆信息")
                     }
                     .frame(maxWidth: .infinity)
                 }

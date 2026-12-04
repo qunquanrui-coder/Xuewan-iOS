@@ -343,15 +343,15 @@ private struct CarMarketDetailSheet: View {
             do {
                 let resolved = try await CarMarketClient.shared.resolvePackageDownload(packageId: pkg.id)
                 if resolved.isDirectAPK {
-                    statusText = "正在下载 APK 到本机缓存…"
+                    statusText = "正在下载并校验 APK…"
                     let fileURL = try await CarMarketClient.shared.downloadDirectAPK(
                         from: resolved.url,
                         suggestedName: "\(app.name)-\(pkg.name).apk"
                     )
-                    store.importCustomAPK(from: fileURL)
+                    let fp = try await store.importCustomAPKAsync(from: fileURL)
                     statusIsError = false
-                    statusText = "已下载并载入「车机安装」待安装列表，连接车机 ADB 后即可一键推送。"
-                    store.appendLog("应用市场已下载直链 APK：\(app.name)（\(pkg.name)）")
+                    statusText = "校验通过并已载入「车机安装」：\(fp.name)（SHA \(fp.sha256.prefix(12))…），连接车机 ADB 后即可一键推送。"
+                    store.appendLog("应用市场已下载并校验直链 APK：\(fp.name)（\(pkg.name)）")
                 } else {
                     await MainActor.run {
                         UIApplication.shared.open(resolved.url)

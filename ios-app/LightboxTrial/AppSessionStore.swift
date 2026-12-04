@@ -123,6 +123,8 @@ final class AppSessionStore: ObservableObject {
     private var identity: ADBKeyStore.Identity?
     private var loadingIdentity = false
     private var activeConnection: ADBConnection?
+    private var adbConnectAttemptId: UUID?
+    private var dashcamRefreshToken: UUID?
     private var scanTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
@@ -145,24 +147,35 @@ final class AppSessionStore: ObservableObject {
     }
 
     func importCustomAPK(from url: URL) {
+        Task {
+            _ = try? await importCustomAPKAsync(from: url)
+        }
+    }
+
+    @discardableResult
+    func importCustomAPKAsync(from url: URL) async throws -> LocalInspection.APKFingerprint {
         customAPKError = nil
+        selectedAPKURL = nil
+        apkFingerprint = nil
+        installStatus = nil
+        installOutput = nil
         isImportingAPK = true
         appendLog("正在导入本机 APK：\(url.lastPathComponent)…")
-        Task {
-            defer { isImportingAPK = false }
-            do {
-                let imported = try await Task.detached(priority: .userInitiated) {
-                    try LocalInspection.importAndFingerprint(url)
-                }.value
-                self.selectedAPKURL = imported.localCopyURL
-                self.apkFingerprint = imported.fingerprint
-                self.installStatus = nil
-                self.installOutput = nil
-                self.appendLog("已导入本机 APK：\(imported.fingerprint.name)（\(imported.fingerprint.size) 字节）")
-            } catch {
-                self.customAPKError = error.localizedDescription
-                self.appendLog("导入本机 APK 失败：\(error.localizedDescription)", isError: true)
-            }
+        defer { isImportingAPK = false }
+        do {
+            let imported = try await Task.detached(priority: .userInitiated) {
+                try LocalInspection.importAndFingerprint(url)
+            }.value
+            self.selectedAPKURL = imported.localCopyURL
+            self.apkFingerprint = imported.fingerprint
+            self.appendLog("已导入本机 APK：\(imported.fingerprint.name)（\(imported.fingerprint.size) 字节）")
+            return imported.fingerprint
+        } catch {
+            self.selectedAPKURL = nil
+            self.apkFingerprint = nil
+            self.customAPKError = "导入失败（当前未选中待安装 APK）：\(error.localizedDescription)"
+            self.appendLog("导入本机 APK 失败：\(error.localizedDescription)", isError: true)
+            throw error
         }
     }
 
@@ -421,6 +434,8 @@ final class AppSessionStore: ObservableObject {
     func connectAuthenticated() {
         guard let endpoint else { return }
         disconnect()
+        let attemptId = UUID()
+        adbConnectAttemptId = attemptId
         connectionState = .connecting("正在准备 ADB 密钥并连接 \(endpoint.host):\(endpoint.port)…")
         appendLog("发起完整 ADB 认证连接：\(endpoint.host):\(endpoint.port)")
 
@@ -433,6 +448,7 @@ final class AppSessionStore: ObservableObject {
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ADBKeyStore.loadOrCreateIdentity()
                     }.value
+                    guard !Task.isCancelled, self.adbConnectAttemptId == attemptId, self.endpoint == endpoint else { return }
                     self.identity = created
                     self.keyFingerprint = created.colonFingerprint
                     self.keyPersisted = created.persistedInKeychain
@@ -440,14 +456,22 @@ final class AppSessionStore: ObservableObject {
                 }
                 let session = try await ADBConnection.connect(to: endpoint, identity: activeIdentity) { [weak self] status in
                     Task { @MainActor in
-                        guard let self else { return }
+                        guard let self, self.adbConnectAttemptId == attemptId else { return }
                         self.connectionState = .connecting(status)
                         self.appendLog(status)
                     }
                 }
+                guard !Task.isCancelled, self.adbConnectAttemptId == attemptId, self.endpoint == endpoint else {
+                    session.disconnect()
+                    return
+                }
                 self.activeConnection = session
                 self.connectionState = .connecting("已认证，正在读取设备信息与用户空间…")
                 let info = try await session.fetchDeviceInfo()
+                guard !Task.isCancelled, self.adbConnectAttemptId == attemptId, self.activeConnection === session, self.endpoint == endpoint else {
+                    session.disconnect()
+                    return
+                }
                 self.connectionState = .connected(info)
 
                 // Auto-select detected user space: prefer 12 (center screen), else 100 (rear), else default.
@@ -461,9 +485,11 @@ final class AppSessionStore: ObservableObject {
                 let userSummary = info.users.isEmpty ? "未返回多用户" : info.users.map { "user \($0.id)" }.joined(separator: ", ")
                 self.appendLog("设备已就绪：\(info.manufacturer) \(info.model)（Android \(info.androidVersion) | \(userSummary)）")
             } catch is CancellationError {
+                guard self.adbConnectAttemptId == attemptId else { return }
                 self.connectionState = .disconnected
                 self.appendLog("已取消连接。")
             } catch {
+                guard !Task.isCancelled, self.adbConnectAttemptId == attemptId else { return }
                 self.connectionState = .failed(error.localizedDescription)
                 self.appendLog("连接失败：\(error.localizedDescription)", isError: true)
             }
@@ -471,6 +497,7 @@ final class AppSessionStore: ObservableObject {
     }
 
     func disconnect() {
+        adbConnectAttemptId = nil
         connectTask?.cancel()
         connectTask = nil
         activeConnection?.disconnect()
@@ -501,7 +528,7 @@ final class AppSessionStore: ObservableObject {
     }
 
     func installSelectedAPK() {
-        guard let url = selectedAPKURL else { return }
+        guard !isImportingAPK, let url = selectedAPKURL else { return }
         let userId = selectedUserId == Self.defaultUserSentinel ? nil : selectedUserId
         runInstall(
             fileURL: url,
@@ -517,6 +544,14 @@ final class AppSessionStore: ObservableObject {
     }
 
     private func invalidateMismatchedADBConnection() {
+        if connectTask != nil {
+            adbConnectAttemptId = nil
+            connectTask?.cancel()
+            connectTask = nil
+            if case .connecting = connectionState {
+                connectionState = .disconnected
+            }
+        }
         guard let active = activeConnection else { return }
         guard active.endpoint != endpoint else { return }
         active.disconnect()
@@ -723,8 +758,7 @@ final class AppSessionStore: ObservableObject {
             return
         }
         if let dashcam = DashcamLanEndpoint.parse(qrString: rawCode) {
-            dashcamEndpoint = dashcam
-            dashcamError = nil
+            switchDashcamEndpoint(to: dashcam)
             dashcamStatus = "已识别记录仪地址 \(dashcam.host):\(dashcam.port)，正在读取视频列表…"
             appendLog("识别到行车记录仪二维码：\(dashcam.host):\(dashcam.port)")
             onNavigate?(.dashcam)
@@ -739,6 +773,17 @@ final class AppSessionStore: ObservableObject {
 
     // MARK: - Dashcam LAN Video Downloader
 
+    private func switchDashcamEndpoint(to newEndpoint: DashcamLanEndpoint) {
+        if dashcamEndpoint != newEndpoint {
+            dashcamDownloadTask?.cancel()
+            dashcamRefreshToken = nil
+            dashcamVideos = []
+            isLoadingDashcam = false
+        }
+        dashcamEndpoint = newEndpoint
+        dashcamError = nil
+    }
+
     func handleDashcamQRCode(_ rawCode: String) {
         guard let endpoint = DashcamLanEndpoint.parse(qrString: rawCode) else {
             dashcamError = "这不是行车记录仪连接二维码，请扫描车机 LIGHTBOX MAX → 手车互联 → 行车记录仪中显示的二维码。"
@@ -746,8 +791,7 @@ final class AppSessionStore: ObservableObject {
             appendLog("记录仪扫码失败：非有效记录仪二维码。", isError: true)
             return
         }
-        dashcamEndpoint = endpoint
-        dashcamError = nil
+        switchDashcamEndpoint(to: endpoint)
         dashcamStatus = "已识别车机记录仪 \(endpoint.host):\(endpoint.port)，正在读取列表…"
         appendLog("已识别行车记录仪地址：\(endpoint.host):\(endpoint.port)")
         refreshDashcamVideos()
@@ -759,27 +803,34 @@ final class AppSessionStore: ObservableObject {
             dashcamStatus = dashcamError
             return
         }
-        dashcamEndpoint = endpoint
-        dashcamError = nil
+        switchDashcamEndpoint(to: endpoint)
         dashcamStatus = "正在连接 \(endpoint.host):\(endpoint.port)…"
         appendLog("手动连接行车记录仪：\(endpoint.host):\(endpoint.port)")
         refreshDashcamVideos()
     }
 
     func refreshDashcamVideos() {
-        guard let endpoint = dashcamEndpoint, !isLoadingDashcam else { return }
+        guard let endpoint = dashcamEndpoint else { return }
+        let token = UUID()
+        dashcamRefreshToken = token
         isLoadingDashcam = true
         dashcamError = nil
         dashcamStatus = "正在从 \(endpoint.host):\(endpoint.port) 读取录像列表…"
 
         Task {
-            defer { isLoadingDashcam = false }
+            defer {
+                if self.dashcamRefreshToken == token {
+                    self.isLoadingDashcam = false
+                }
+            }
             do {
                 let list = try await DashcamClient.shared.fetchVideos(endpoint: endpoint)
+                guard self.dashcamEndpoint == endpoint, self.dashcamRefreshToken == token else { return }
                 self.dashcamVideos = list
                 self.dashcamStatus = "已读取 \(list.count) 个车机录像文件。"
                 self.appendLog("行车记录仪列表刷新成功：共 \(list.count) 个视频。")
             } catch {
+                guard self.dashcamEndpoint == endpoint, self.dashcamRefreshToken == token else { return }
                 self.dashcamError = error.localizedDescription
                 self.dashcamStatus = "读取失败：\(error.localizedDescription)"
                 self.appendLog("行车记录仪列表读取失败：\(error.localizedDescription)", isError: true)
@@ -843,6 +894,15 @@ final class AppSessionStore: ObservableObject {
 
     // MARK: - Vehicle Binding, Light Show Control & Remote View
 
+    private func resetBoundVehicleSessions(reason: String) {
+        vehicleControl.disconnect(sendBye: true)
+        vehicleControl.resetSessionData()
+        remoteView.stop(reason: reason, sendBye: true)
+        pedestrianAlert = nil
+        pedestrianAlertMessage = nil
+        pedestrianAlertIsError = false
+    }
+
     func confirmVehiclePairing(ticket: String) {
         guard !isSyncingVehicle else { return }
         isSyncingVehicle = true
@@ -852,7 +912,11 @@ final class AppSessionStore: ObservableObject {
         Task {
             defer { isSyncingVehicle = false }
             do {
+                let previousBindingId = self.boundVehicle?.bindingId
                 let bound = try await MobileAPIClient.shared.confirmPairing(ticket: ticket)
+                if previousBindingId != bound.bindingId {
+                    self.resetBoundVehicleSessions(reason: "REBOUND_VEHICLE")
+                }
                 self.boundVehicle = bound
                 self.vehicleBindingError = false
                 self.vehicleBindingStatus = "\(bound.vehicleName) 已绑定到本手机，正在同步版本信息…"
@@ -892,8 +956,7 @@ final class AppSessionStore: ObservableObject {
             } catch let apiError as MobileAPIError where apiError.httpStatus == 404 {
                 MobileSecureKeychain.shared.saveBoundVehicle(nil)
                 self.boundVehicle = nil
-                self.vehicleControl.disconnect(sendBye: false)
-                self.remoteView.stop(reason: "UNBOUND", sendBye: false)
+                self.resetBoundVehicleSessions(reason: "UNBOUND")
                 self.vehicleBindingError = true
                 self.vehicleBindingStatus = "这台手机已被车机移除绑定，请重新扫码绑定。"
                 self.appendLog("车辆绑定已被移除（404）。", isError: true)
@@ -910,8 +973,7 @@ final class AppSessionStore: ObservableObject {
         isSyncingVehicle = true
         vehicleBindingError = false
         vehicleBindingStatus = "正在解除本机绑定…"
-        vehicleControl.disconnect()
-        remoteView.stop(reason: "UNBIND")
+        resetBoundVehicleSessions(reason: "UNBIND")
 
         Task {
             defer { isSyncingVehicle = false }

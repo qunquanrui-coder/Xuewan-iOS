@@ -496,7 +496,7 @@ struct ConnectionView: View {
                 } label: {
                     Label(isConnected ? "推送并安装到目标空间" : "请先完成车机 ADB 连接", systemImage: "arrow.up.doc.fill")
                 }
-                .disabled(!isConnected || store.isInstalling)
+                .disabled(!isConnected || store.isInstalling || store.isImportingAPK)
             }
 
             if let apkError = store.customAPKError {

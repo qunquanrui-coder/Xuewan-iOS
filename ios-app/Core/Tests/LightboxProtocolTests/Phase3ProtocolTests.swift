@@ -194,4 +194,20 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertNotNil(parsedDirect)
         XCTAssertEqual(parsedDirect?.isDirectAPK, true)
     }
+
+    func testLightStudioVideoTimelineEndBehaviors() {
+        // 10s source starting at 8s, elapsed 3s -> past end (11s >= 10s)
+        let clamped = LightStudioVideoTimeline.sampleTime(start: 8.0, elapsed: 3.0, sourceDuration: 10.0, endBehavior: .clampLastFrame)
+        XCTAssertEqual(clamped ?? -1, 9.95, accuracy: 0.001)
+
+        let looped = LightStudioVideoTimeline.sampleTime(start: 8.0, elapsed: 3.0, sourceDuration: 10.0, endBehavior: .loopFromStart)
+        XCTAssertEqual(looped ?? -1, 1.0, accuracy: 0.001)
+
+        let blacked = LightStudioVideoTimeline.sampleTime(start: 8.0, elapsed: 3.0, sourceDuration: 10.0, endBehavior: .blackOut)
+        XCTAssertNil(blacked)
+
+        // Within range: all behaviors return exact start + elapsed
+        let inside = LightStudioVideoTimeline.sampleTime(start: 2.0, elapsed: 1.5, sourceDuration: 10.0, endBehavior: .blackOut)
+        XCTAssertEqual(inside ?? -1, 3.5, accuracy: 0.001)
+    }
 }

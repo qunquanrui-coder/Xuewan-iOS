@@ -325,19 +325,29 @@ final class ADBConnection: @unchecked Sendable {
         onStatus("正在通过 ADB sync 上传至 \(remotePath)（\(ByteCountFormatter.string(fromByteCount: Int64(totalSize), countStyle: .file))）…")
         try await pushFile(fileURL: fileURL, totalBytes: Int64(totalSize), remotePath: remotePath, onProgress: onProgress)
 
-        // Ensure world-readable permissions and verify remote file size matches local size exactly.
-        let verifyOutput = (try? await runShell(
-            "chmod 644 '\(remotePath)' 2>&1; ls -l '\(remotePath)' 2>&1; wc -c < '\(remotePath)' 2>/dev/null",
+        // Ensure world-readable permissions and strictly verify remote file size matches local size exactly.
+        let verifyOutput = try await runShell(
+            "chmod 644 '\(remotePath)' 2>&1; SIZE=$(wc -c < '\(remotePath)' 2>/dev/null); RC=$?; echo __SIZE__=$SIZE; echo __RC__=$RC",
             timeout: 15
-        )) ?? ""
+        )
         let trimmedVerify = verifyOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         onStatus("远端文件校验：\(trimmedVerify.replacingOccurrences(of: "\n", with: " | "))")
 
-        if let lastLine = trimmedVerify.split(whereSeparator: \.isNewline).last,
-           let remoteSize = Int(lastLine.trimmingCharacters(in: .whitespaces)),
-           remoteSize != totalSize {
+        var parsedRC: Int?
+        var parsedRemoteSize: Int?
+        for rawLine in trimmedVerify.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("__RC__=") {
+                parsedRC = Int(line.dropFirst("__RC__=".count).trimmingCharacters(in: .whitespaces))
+            } else if line.hasPrefix("__SIZE__=") {
+                let digits = line.dropFirst("__SIZE__=".count).trimmingCharacters(in: .whitespaces)
+                parsedRemoteSize = Int(digits)
+            }
+        }
+        guard parsedRC == 0, let remoteSize = parsedRemoteSize, remoteSize == totalSize else {
             _ = try? await runShell("rm -f '\(remotePath)'", timeout: 10)
-            throw ADBClientError.syncFailed("上传不完整：本地 \(totalSize) 字节，车机仅收到 \(remoteSize) 字节（请检查车机 /data/local/tmp 剩余空间或重新上传）。")
+            let actualDesc = parsedRemoteSize.map { "\($0) 字节" } ?? "无法读取（rc=\(parsedRC.map(String.init) ?? "unknown")）"
+            throw ADBClientError.syncFailed("远端文件完整性校验失败：本地 \(totalSize) 字节，车机实际 \(actualDesc)（请检查车机空间或重试）。")
         }
 
         // Use standard `pm install -S <size> < file` streaming install first so PackageManagerShellCommand
@@ -397,10 +407,33 @@ final class ADBConnection: @unchecked Sendable {
         }
 
         do {
-            let checkOut = try await runShell("pm list packages -u \(packageName) 2>&1", timeout: 10)
-            let stillPresent = checkOut.contains("package:\(packageName)")
+            let checkRaw = try await runShell("pm list packages -u \(packageName) 2>&1; echo __EXIT__=$?", timeout: 10)
+            var exitCode: Int?
+            var bodyLines: [String] = []
+            for rawLine in checkRaw.split(whereSeparator: \.isNewline) {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.hasPrefix("__EXIT__=") {
+                    exitCode = Int(line.dropFirst("__EXIT__=".count).trimmingCharacters(in: .whitespaces))
+                } else if !line.isEmpty {
+                    bodyLines.append(line)
+                }
+            }
+            let bodyText = bodyLines.joined(separator: " | ")
+            let lowerBody = bodyText.lowercased()
+            let hasErrorText = lowerBody.contains("error")
+                || lowerBody.contains("exception")
+                || lowerBody.contains("can't find service")
+                || lowerBody.contains("inaccessible")
+                || lowerBody.contains("permission denied")
+
+            if exitCode != 0 || hasErrorText {
+                lines.append("检查结果：结果未知（包管理复查返回异常 exit=\(exitCode.map(String.init) ?? "unknown")：\(bodyText.isEmpty ? "无输出" : bodyText)）")
+                return ADBUninstallReport(output: lines.joined(separator: "\n"), verifiedClean: false, hadTransportError: true)
+            }
+
+            let stillPresent = bodyLines.contains { $0 == "package:\(packageName)" || $0.contains("package:\(packageName)") }
             if stillPresent {
-                lines.append("检查结果：系统仍存在包记录（\(checkOut.trimmingCharacters(in: .whitespacesAndNewlines))）")
+                lines.append("检查结果：系统仍存在包记录（\(bodyText)）")
                 return ADBUninstallReport(output: lines.joined(separator: "\n"), verifiedClean: false, hadTransportError: hadTransportError)
             } else if hadTransportError {
                 lines.append("检查结果：复查确认当前无包记录（但部分空间清理时曾出现通信报错，建议核对上方明细）。")

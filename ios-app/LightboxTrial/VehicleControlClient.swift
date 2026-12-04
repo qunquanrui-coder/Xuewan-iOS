@@ -51,6 +51,21 @@ final class VehicleControlClient: ObservableObject {
     private var activeBindingId: String?
     private var activeAttemptId: UUID?
 
+    var connectedBindingId: String? {
+        activeBindingId
+    }
+
+    func resetSessionData() {
+        capabilities = ControlCapabilities()
+        libraryRevision = ""
+        lightLibrary = []
+        vehicleState = [:]
+        vehicleTelemetry = .empty
+        lastVehicleInfoUpdatedAt = nil
+        lastFeedback = nil
+        lastFeedbackIsError = false
+    }
+
     func connect(bindingId: String, onLog: ((String, Bool) -> Void)? = nil) {
         disconnect(sendBye: false)
         let attemptId = UUID()
@@ -403,16 +418,18 @@ final class VehicleControlClient: ObservableObject {
             mergeVehicleState(flat)
 
         case "controlack":
-            let ackId = (json["id"] as? String) ?? ""
+            let ackId = ((json["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ackId.isEmpty, let expectedId = pendingCommandId, ackId == expectedId else {
+                onLog?("已忽略过期或不匹配的车控回执（ackId=\(ackId.isEmpty ? "empty" : ackId)）。", false)
+                return
+            }
             let label = pendingCommandLabel ?? "指令"
             let ackCapability = pendingCommandCapability
             let ackAction = pendingCommandAction
-            if pendingCommandId == ackId || pendingCommandId == nil {
-                pendingCommandId = nil
-                pendingCommandCapability = nil
-                pendingCommandAction = nil
-                pendingCommandLabel = nil
-            }
+            pendingCommandId = nil
+            pendingCommandCapability = nil
+            pendingCommandAction = nil
+            pendingCommandLabel = nil
             let ok = (json["ok"] as? Bool) ?? false
             let stateObj = json["state"] ?? json["status"]
             if let stateDict = stateObj as? [String: Any], let libObj = stateDict["lightLibrary"] {

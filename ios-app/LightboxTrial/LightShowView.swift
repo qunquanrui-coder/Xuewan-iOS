@@ -46,8 +46,9 @@ struct LightShowView: View {
                             .foregroundStyle(control.lastFeedbackIsError ? .red : .teal)
                     }
 
+                    let isMatchedReady = control.phase.isReady && control.connectedBindingId == vehicle.bindingId
                     HStack(spacing: 10) {
-                        if control.phase == .idle || isErrorPhase {
+                        if control.phase == .idle || isErrorPhase || (control.connectedBindingId != nil && control.connectedBindingId != vehicle.bindingId) {
                             Button {
                                 store.connectVehicleControl()
                             } label: {
@@ -63,7 +64,7 @@ struct LightShowView: View {
                                 Label("刷新灯语库", systemImage: "arrow.clockwise")
                             }
                             .buttonStyle(.bordered)
-                            .disabled(!control.phase.isReady || control.pendingCommandLabel != nil)
+                            .disabled(!isMatchedReady || control.pendingCommandLabel != nil)
 
                             Button {
                                 control.stopLightShow()
@@ -72,7 +73,7 @@ struct LightShowView: View {
                             }
                             .buttonStyle(.bordered)
                             .tint(.orange)
-                            .disabled(!control.phase.isReady || control.pendingCommandLabel != nil)
+                            .disabled(!isMatchedReady || control.pendingCommandLabel != nil)
 
                             Button(role: .destructive) {
                                 control.disconnect()
@@ -83,7 +84,7 @@ struct LightShowView: View {
                         }
                     }
 
-                    if control.phase.isReady {
+                    if isMatchedReady {
                         HStack(spacing: 10) {
                             Button {
                                 control.syncVehicleStatus()
@@ -256,7 +257,7 @@ struct LightShowView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(.teal)
-                                .disabled(!control.phase.isReady || control.pendingCommandLabel != nil)
+                                .disabled(!control.phase.isReady || control.connectedBindingId != vehicle.bindingId || control.pendingCommandLabel != nil)
                             }
                             .padding(.vertical, 2)
                         }

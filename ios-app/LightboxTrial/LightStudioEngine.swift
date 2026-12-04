@@ -68,8 +68,10 @@ struct LightStudioSideConfig {
     var videoURL: URL? = nil
     var videoDuration: Double = 0
     var videoStartTime: Double = 0
+    var videoEndBehavior: LightStudioVideoEndBehavior = .clampLastFrame
     var videoRevision: Int = 0
     var videoPreviewFrame: UIImage? = nil
+    var videoPreviewBlackout: Bool = false
 
     var accentUIColor: UIColor {
         LightStudioColorPreset.all.first(where: { $0.id == colorPresetId })?.uiColor ?? .cyan
@@ -78,7 +80,7 @@ struct LightStudioSideConfig {
     var draftSignature: String {
         let scaleMilli = Int((imageScale * 1000).rounded())
         let startDeci = Int((videoStartTime * 10).rounded())
-        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(imageRevision)|\(scaleMilli)|V:\(videoRevision):\(startDeci)"
+        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(imageRevision)|\(scaleMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
     }
 }
 
@@ -158,7 +160,8 @@ enum LightStudioRenderer {
         width: Int,
         height: Int,
         progress: Double,
-        videoFrameOverride: UIImage? = nil
+        videoFrameOverride: UIImage? = nil,
+        forceBlackVideoFrame: Bool = false
     ) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
@@ -176,6 +179,9 @@ enum LightStudioRenderer {
                 return
 
             case .image, .video:
+                if config.mode == .video && (forceBlackVideoFrame || (videoFrameOverride == nil && config.videoPreviewBlackout)) {
+                    return
+                }
                 let sourceImage: UIImage? = (config.mode == .video)
                     ? (videoFrameOverride ?? config.videoPreviewFrame)
                     : config.image
@@ -405,13 +411,21 @@ enum LightStudioRenderer {
             }
             let progress = Double(frameIdx) / Double(max(1, totalFrames - 1))
             var sampledVideoFrame: UIImage?
+            var forceBlackVideo = false
             if let videoGenerator {
                 let elapsed = Double(frameIdx) / Double(fps)
-                let srcDur = max(0.1, config.videoDuration)
-                let sampleTimeSec = (config.videoStartTime + elapsed).truncatingRemainder(dividingBy: srcDur)
-                let cmTime = CMTime(seconds: max(0, sampleTimeSec), preferredTimescale: 600)
-                if let cg = try? videoGenerator.copyCGImage(at: cmTime, actualTime: nil) {
-                    sampledVideoFrame = UIImage(cgImage: cg)
+                if let sampleTimeSec = LightStudioVideoTimeline.sampleTime(
+                    start: config.videoStartTime,
+                    elapsed: elapsed,
+                    sourceDuration: config.videoDuration,
+                    endBehavior: config.videoEndBehavior
+                ) {
+                    let cmTime = CMTime(seconds: max(0, sampleTimeSec), preferredTimescale: 600)
+                    if let cg = try? videoGenerator.copyCGImage(at: cmTime, actualTime: nil) {
+                        sampledVideoFrame = UIImage(cgImage: cg)
+                    }
+                } else {
+                    forceBlackVideo = true
                 }
             }
             let img = renderFrame(
@@ -419,7 +433,8 @@ enum LightStudioRenderer {
                 width: pixelWidth,
                 height: pixelHeight,
                 progress: progress,
-                videoFrameOverride: sampledVideoFrame
+                videoFrameOverride: sampledVideoFrame,
+                forceBlackVideoFrame: forceBlackVideo
             )
             guard let pixelBuffer = makeLetterboxedPixelBuffer(
                 from: img,

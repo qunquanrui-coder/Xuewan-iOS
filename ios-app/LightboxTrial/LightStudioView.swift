@@ -21,6 +21,7 @@ struct LightStudioView: View {
 
     @State private var isPlayingPreview = false
     @State private var previewProgress: Double = 0.0
+    @State private var previewTickCount: Int = 0
 
     @State private var isExporting = false
     @State private var exportProgress: Double = 0.0
@@ -56,8 +57,19 @@ struct LightStudioView: View {
         .navigationTitle("灯语创作工作室")
         .onReceive(previewTimer) { _ in
             guard isPlayingPreview else { return }
-            let step = 0.08 / max(1.0, workKind == .staticImage ? 2.5 : duration)
+            let targetDuration = max(1.0, workKind == .staticImage ? 2.5 : duration)
+            let step = 0.08 / targetDuration
             previewProgress = (previewProgress + step).truncatingRemainder(dividingBy: 1.0)
+            previewTickCount += 1
+            if workKind == .dynamicVideo && previewTickCount % 3 == 0 {
+                let elapsed = previewProgress * targetDuration
+                if frontConfig.mode == .video {
+                    refreshVideoPreviewFrameAtTimeline(isRear: false, elapsed: elapsed)
+                }
+                if rearConfig.mode == .video {
+                    refreshVideoPreviewFrameAtTimeline(isRear: true, elapsed: elapsed)
+                }
+            }
         }
         .onChange(of: frontPhotoItem) { newItem in
             loadPhoto(newItem, isRear: false)
@@ -295,6 +307,22 @@ struct LightStudioView: View {
                     }
                 }
 
+                if workKind == .dynamicVideo {
+                    Picker("片尾不足时长处理", selection: sideBinding.videoEndBehavior) {
+                        ForEach(LightStudioVideoEndBehavior.allCases) { behavior in
+                            Text(behavior.title).tag(behavior)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if vidDur > 0.2 && sideBinding.wrappedValue.videoStartTime + duration > vidDur {
+                        let remain = max(0, vidDur - sideBinding.wrappedValue.videoStartTime)
+                        Text(String(format: "所选片段剩余 %.1fs < 目标时长 %.1fs，末尾将按「%@」处理（预览与导出一致）。", remain, duration, sideBinding.wrappedValue.videoEndBehavior.title))
+                            .font(.caption2)
+                            .foregroundStyle(Color.orange)
+                    }
+                }
+
                 HStack {
                     Text("画面缩放")
                         .font(.caption)
@@ -458,11 +486,47 @@ struct LightStudioView: View {
             await MainActor.run {
                 if isRear {
                     if self.rearConfig.videoURL == url {
+                        self.rearConfig.videoPreviewBlackout = false
                         self.rearConfig.videoPreviewFrame = frame
                     }
                 } else {
                     if self.frontConfig.videoURL == url {
+                        self.frontConfig.videoPreviewBlackout = false
                         self.frontConfig.videoPreviewFrame = frame
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshVideoPreviewFrameAtTimeline(isRear: Bool, elapsed: Double) {
+        let cfg = isRear ? rearConfig : frontConfig
+        guard let url = cfg.videoURL else { return }
+        guard let sampleSec = LightStudioVideoTimeline.sampleTime(
+            start: cfg.videoStartTime,
+            elapsed: elapsed,
+            sourceDuration: cfg.videoDuration,
+            endBehavior: cfg.videoEndBehavior
+        ) else {
+            if isRear {
+                rearConfig.videoPreviewBlackout = true
+            } else {
+                frontConfig.videoPreviewBlackout = true
+            }
+            return
+        }
+        Task.detached(priority: .utility) {
+            let frame = LightStudioRenderer.extractVideoFrame(url: url, at: sampleSec)
+            await MainActor.run {
+                if isRear {
+                    if self.rearConfig.videoURL == url {
+                        self.rearConfig.videoPreviewBlackout = false
+                        if let frame { self.rearConfig.videoPreviewFrame = frame }
+                    }
+                } else {
+                    if self.frontConfig.videoURL == url {
+                        self.frontConfig.videoPreviewBlackout = false
+                        if let frame { self.frontConfig.videoPreviewFrame = frame }
                     }
                 }
             }

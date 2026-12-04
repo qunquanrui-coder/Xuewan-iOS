@@ -62,6 +62,48 @@ public enum LightStudioMotion: String, CaseIterable, Identifiable, Codable, Send
     }
 }
 
+public enum LightStudioVideoEndBehavior: String, CaseIterable, Identifiable, Codable, Sendable {
+    case clampLastFrame = "clamp"
+    case loopFromStart = "loop"
+    case blackOut = "black"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .clampLastFrame: return "定格尾帧"
+        case .loopFromStart: return "循环回绕"
+        case .blackOut: return "截断黑屏"
+        }
+    }
+}
+
+public enum LightStudioVideoTimeline {
+    /// Shared timeline sampler used by BOTH LightStudio live preview and MP4 export.
+    /// Returns `nil` when `.blackOut` is selected and `start + elapsed` exceeds `sourceDuration`.
+    public static func sampleTime(
+        start: Double,
+        elapsed: Double,
+        sourceDuration: Double,
+        endBehavior: LightStudioVideoEndBehavior
+    ) -> Double? {
+        let dur = max(0.05, sourceDuration)
+        let safeStart = min(max(0, start), max(0, dur - 0.05))
+        let raw = safeStart + max(0, elapsed)
+        if raw < dur {
+            return raw
+        }
+        switch endBehavior {
+        case .clampLastFrame:
+            return max(0, dur - 0.05)
+        case .loopFromStart:
+            return raw.truncatingRemainder(dividingBy: dur)
+        case .blackOut:
+            return nil
+        }
+    }
+}
+
 public struct LightStudioReceiveEndpoint: Equatable, Hashable, Sendable {
     public let baseURL: String
     public let host: String
