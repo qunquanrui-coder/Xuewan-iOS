@@ -3,7 +3,7 @@
   "subtitle": "领克 900（Flyme Auto 2.5）原生 iOS 车机助手",
   "description": "面向领克 900 车主的原生 SwiftUI iOS 客户端官方订阅源，兼容全能签（ESign）、轻松签、SideStore 与 AltStore。保持同一签名证书与原 Bundle ID 即可直接覆盖更新，无需卸载旧版。",
   "identifier": "com.qunquanrui.xuewan.repo",
-  "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "iconURL": "https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
   "website": "https://github.com/qunquanrui-coder/Xuewan-iOS",
   "sourceURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/repo/apps.json",
   "tintColor": "#0D9488",
@@ -13,18 +13,28 @@
       "bundleIdentifier": "com.qunquanrui.xuewantrial",
       "developerName": "Xuewan-iOS (Authorized Port)",
       "subtitle": "领克 900 车机安装 · 记录仪 · 远程查看喊话 · 灯语创作",
-      "version": "0.7.2",
-      "buildVersion": "19",
-      "versionDate": "2026-12-04T08:15:18Z",
-      "versionDescription": "v0.7.2 车辆信息全面中文化与数值格式化版：\n• 全面中文化 100+ 实车遥测字段（高压/低压电池、单体电压、绝缘电阻、充放电功率等）+ 词根兜底翻译\n• 消除浮点数精度毛刺（如 1.2000000000000045 → 1.2 A，66.85000000000001 → 66.85%）并自动补全单位\n• 全面汉化挡位、充电状态、驾驶模式等英文枚举值，隐藏内部技术字段\n• 顶部电量卡片优先展示车机表显电量 display_soc_pct",
-      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.7.2/LightboxTrial-unsigned.ipa",
-      "localizedDescription": "面向领克 900（Flyme Auto 2.5）的原生 SwiftUI iOS 客户端（兼容 iOS 16.0+ 普通 iPhone 与 iPhone Duo 自适应分栏）：\n\n• 车机安装与多屏管理：官方车机包 OTA 下载与 SHA-256 校验、热点自动发现、经典 ADB TCP RSA-2048 认证、多屏空间（user 12/13/100）流式安装、一键彻底卸载清残留、悬浮窗与 HUD 无障碍权限体检。\n• 行车记录仪热点直连：扫码直连（禁用蜂窝回退）、在线预览与一键保存到系统相册。\n• 远程灯语、远程查看与喊话（WebRTC）：已授权灯语库控制、实时多镜头远程查看与麦克风双向喊话（reoffer + mobile_mic）。\n• 灯语创作工作室（LightStudio）：领克 900 前灯 364×28 / 后灯 246×8 实时像素画布，静态 PNG 与动态 MP4 打包扫码直传车机。\n• 官方公告、行人停留预警与带图意见反馈。\n\n提示：在全能签 / 轻松签 / SideStore 中使用同一证书并保持原 Bundle ID（com.qunquanrui.xuewantrial）即可直接覆盖升级，无需卸载旧版。",
-      "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/Xuewan-iOS/main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "version": "0.8.0",
+      "buildVersion": "20",
+      "versionDate": "2026-12-04T09:34:50Z",
+      "versionDescription": "v0.8.0 全量对标安卓 3.6.7 审计完善版：\n• 修复 configRevision 同步死锁，补齐车机内置灯效与凝视双向开关\n• 新增 lightbox:// 深链、扫码相册选图/手电筒、首页云端多车恢复\n• 灯语创作新增后灯双段(左右相同/镜像/整条)车标分区、一键模板与本地 ZIP 分享\n• 车辆信息升级俯视四轮胎压图示、搜索、自动刷新与离线缓存\n• 加固 WebRTC 音频释放/防镜像/切后台停流、记录仪字节校验、应用市场进度与随机热点网关发现",
+      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.8.0/LightboxTrial-unsigned.ipa",
+      "localizedDescription": "学玩 LIGHTBOX 手机端（领克 900 / Flyme Auto 2.5）原生 iOS 移植版：\n• 官方车机包 OTA 下载、SHA-256 校验、随机热点网关发现、多屏空间（user 12/13/100）ADB 安装与权限体检\n• 车机应用市场在线浏览、带进度下载并一键推送安装\n• 行车记录仪热点扫码直连、在线播放、字节完整性校验与保存到相册\n• 车辆实时信息全量中文看板、四轮胎压图示与离线缓存\n• 远程灯语库、车机内置灯效、凝视场景开关与 WebRTC 实时查看/远程喊话\n• 灯语创作工作室（前 364×28 / 后 246×8 双段布局、视频裁剪、本地分享与热点传车机）\n• 社区动态、官方公告、行人停留预警配置与带图意见反馈\n• 原生适配标准 iPhone（iOS 16+）与 iPhone Duo 折叠屏分栏布局",
+      "iconURL": "https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#0D9488",
-      "size": 7256829,
+      "size": 7462906,
       "minOSVersion": "16.0",
       "category": "utilities",
       "versions": [
+        {
+          "version": "0.8.0",
+          "buildVersion": "20",
+          "date": "2026-12-04T09:34:50Z",
+          "localizedDescription": "v0.8.0 全量对标安卓 3.6.7 审计完善版：\n• 修复 configRevision 同步死锁，补齐车机内置灯效与凝视双向开关\n• 新增 lightbox:// 深链、扫码相册选图/手电筒、首页云端多车恢复\n• 灯语创作新增后灯双段(左右相同/镜像/整条)车标分区、一键模板与本地 ZIP 分享\n• 车辆信息升级俯视四轮胎压图示、搜索、自动刷新与离线缓存\n• 加固 WebRTC 音频释放/防镜像/切后台停流、记录仪字节校验、应用市场进度与随机热点网关发现",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.8.0/LightboxTrial-unsigned.ipa",
+          "size": 7462906,
+          "minOSVersion": "16.0",
+          "sha256": "96016563b7b33479ab179f23d6ee5eed5675614d3b00bed04542335f71550b64"
+        },
         {
           "version": "0.7.2",
           "buildVersion": "19",
@@ -97,10 +107,21 @@
           "NSPhotoLibraryAddUsageDescription": "将从车机行车记录仪下载的视频保存到 iPhone 系统相册。",
           "NSLocalNetworkUsageDescription": "发现并连接同一热点或局域网内的车机，执行 ADB 认证安装、行车记录仪视频传输与灯语创作作品推送。"
         }
-      }
+      },
+      "sha256": "96016563b7b33479ab179f23d6ee5eed5675614d3b00bed04542335f71550b64"
     }
   ],
   "news": [
+    {
+      "title": "v0.8.0 已发布",
+      "identifier": "xuewan-ios-v0-8-0",
+      "caption": "v0.8.0 全量对标安卓 3.6.7 审计完善版：",
+      "date": "2026-12-04T09:34:50Z",
+      "tintColor": "#0D9488",
+      "notify": true,
+      "appID": "com.qunquanrui.xuewantrial",
+      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v0.8.0"
+    },
     {
       "title": "v0.7.2 已发布",
       "identifier": "xuewan-ios-v0-7-2",
