@@ -13,18 +13,28 @@
       "bundleIdentifier": "com.qunquanrui.xuewantrial",
       "developerName": "LynkPulse · 个人非商用版",
       "subtitle": "旗舰车况看板 · 远程看车抓拍 · 灯语创作 · 多屏 ADB 装机",
-      "version": "1.2.1",
-      "buildVersion": "27",
-      "versionDate": "2026-12-05T10:19:05Z",
-      "versionDescription": "领驭 900（LynkPulse）v1.2.1 实车动态视觉升级：\n• 四轮胎压俯视图全面升级为高清透明 3D 俯视领克 900 实车模型（日夜模式均自然悬浮贴合）\n• 新增极光车身轮廓扫描光束、前后贯穿灯带呼吸光效与四轮脉动状态光环\n• 轻点 3D 车身可触发迎宾大灯扫光动效与触觉反馈",
-      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v1.2.1/LightboxTrial-unsigned.ipa",
+      "version": "1.2.2",
+      "buildVersion": "28",
+      "versionDate": "2026-12-05T10:39:37Z",
+      "versionDescription": "领驭 900（LynkPulse）v1.2.2 远程查看 360° 选镜头升级：\n• 实时视频下方全新内置 360° 领克 900 俯视方位选镜头面板（带动态视角光锥），一键切换前视 / 后视 / 左侧 / 右侧 / 车内视角\n• 全链路修复摄像头列表拉取与数字/字符串 ID 兼容，全屏模式同步支持一键切视角",
+      "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v1.2.2/LightboxTrial-unsigned.ipa",
       "localizedDescription": "领驭 900（LynkPulse）—— 面向领克 900 与自研车机生态的 100% 原生 SwiftUI 独立 iOS 客户端（仅限个人学习与自用，禁止商用）：\n• 深邃极光旗舰视觉：首页与车况双色油电续航看板、领克 900 矢量四轮胎压俯视图、油电出行占比、Swift Charts 90 天本地趋势图与自定义提醒阈值\n• WebRTC 远程看车与喊话：多镜头切换（含车内 2 防镜像）、横竖屏全屏沉浸、4x 双指缩放拖动与帧级原画高清抓拍存相册\n• 灯语创作工作室：前 364×28 / 后 246×8 双段像素画布、GIF 动图导入、视频裁剪、30 个本地收藏夹与热点直传车机\n• 原生 Swift ADB 装机与市场：自定义 APK 与 OTA 校验推送、随机热点发现、多屏空间（user 12/13/100）安装与权限体检\n• 行车记录仪热点扫码直连、字节完整性校验保存相册\n• 原生 Siri & 快捷指令（App Intents）、标准 iPhone 与 iPhone Duo 折叠屏自适应分栏",
       "iconURL": "https://cdn.jsdelivr.net/gh/qunquanrui-coder/Xuewan-iOS@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#0D9488",
-      "size": 10325572,
+      "size": 10379107,
       "minOSVersion": "16.0",
       "category": "utilities",
       "versions": [
+        {
+          "version": "1.2.2",
+          "buildVersion": "28",
+          "date": "2026-12-05T10:39:37Z",
+          "localizedDescription": "领驭 900（LynkPulse）v1.2.2 远程查看 360° 选镜头升级：\n• 实时视频下方全新内置 360° 领克 900 俯视方位选镜头面板（带动态视角光锥），一键切换前视 / 后视 / 左侧 / 右侧 / 车内视角\n• 全链路修复摄像头列表拉取与数字/字符串 ID 兼容，全屏模式同步支持一键切视角",
+          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v1.2.2/LightboxTrial-unsigned.ipa",
+          "size": 10379107,
+          "minOSVersion": "16.0",
+          "sha256": "f73755f86b35c086d06fa68b65aed2d6b3115acdc73e863b6b721f2ef4322c4b"
+        },
         {
           "version": "1.2.1",
           "buildVersion": "27",
@@ -158,15 +168,6 @@
           "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.5.1/LightboxTrial-unsigned.ipa",
           "size": 6992046,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.5.0",
-          "buildVersion": "13",
-          "date": "2026-12-03T22:48:00Z",
-          "localizedDescription": "v0.5.0：新增 WebRTC 远程喊话、灯语创作工作室（LightStudio 364×28 / 246×8）、官方公告、行人停留预警与带图意见反馈。",
-          "downloadURL": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/download/v0.5.0/LightboxTrial-unsigned.ipa",
-          "size": 6987534,
-          "minOSVersion": "16.0"
         }
       ],
       "appPermissions": {
@@ -178,10 +179,20 @@
           "NSLocalNetworkUsageDescription": "发现并连接同一热点或局域网内的车机，执行 ADB 认证安装、行车记录仪视频传输与灯语创作作品推送。"
         }
       },
-      "sha256": "50beca05b94dc4fd24a0390479f0546c83878980cde6a889e0beb71a9671dcf6"
+      "sha256": "f73755f86b35c086d06fa68b65aed2d6b3115acdc73e863b6b721f2ef4322c4b"
     }
   ],
   "news": [
+    {
+      "title": "v1.2.2 已发布",
+      "identifier": "xuewan-ios-v1-2-2",
+      "caption": "领驭 900（LynkPulse）v1.2.2 远程查看 360° 选镜头升级：",
+      "date": "2026-12-05T10:39:37Z",
+      "tintColor": "#0D9488",
+      "notify": true,
+      "appID": "com.qunquanrui.xuewantrial",
+      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v1.2.2"
+    },
     {
       "title": "v1.2.1 已发布",
       "identifier": "xuewan-ios-v1-2-1",
@@ -271,16 +282,6 @@
       "notify": true,
       "appID": "com.qunquanrui.xuewantrial",
       "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v0.7.2"
-    },
-    {
-      "title": "v0.7.1 已发布",
-      "identifier": "xuewan-ios-v0-7-1",
-      "caption": "v0.7.1 全链路状态与安全加固版：",
-      "date": "2026-12-04T04:20:53Z",
-      "tintColor": "#0D9488",
-      "notify": true,
-      "appID": "com.qunquanrui.xuewantrial",
-      "url": "https://github.com/qunquanrui-coder/Xuewan-iOS/releases/tag/v0.7.1"
     }
   ]
 }
