@@ -737,4 +737,27 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(deltas[1], VehicleDailyMileageDelta(day: "2026-12-04", deltaKm: 67.5))
         XCTAssertEqual(deltas[2], VehicleDailyMileageDelta(day: "2026-12-05", deltaKm: 0.0))
     }
+
+    func testRemoteCameraResilientParsingAndSorting() {
+        // Numeric IDs + mixed key names + unsorted order + numeric avail flag
+        let payload: [String: Any] = [
+            "t": "camlist",
+            "current": 6,
+            "cameras": [
+                ["id": 7, "name": "摄像头右", "avail": 1],
+                ["id": "oms_inner_front", "name": "", "avail": 0],
+                ["id": 5, "label": "后视", "available": true],
+                ["id": 4, "name": "摄像头前", "avail": true],
+                ["id": 6, "name": "左侧", "avail": true],
+                ["id": 15, "name": "", "avail": true]
+            ]
+        ]
+        let parsed = RemoteCameraInfo.parseCamList(from: payload)
+        XCTAssertEqual(parsed.map(\.id), ["4", "5", "6", "7", "15", "oms_inner_front"])
+        XCTAssertEqual(parsed.map(\.role), [.front, .rear, .left, .right, .cabin1, .cabin2])
+        XCTAssertEqual(parsed[0].name, "前视")
+        XCTAssertTrue(parsed[3].isAvailable)
+        XCTAssertFalse(parsed[5].isAvailable)
+        XCTAssertEqual(RemoteCameraInfo.parseCurrentCameraId(from: payload), "6")
+    }
 }

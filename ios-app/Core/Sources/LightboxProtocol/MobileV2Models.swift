@@ -632,6 +632,55 @@ public enum ControlProtocolCodec {
 
 // MARK: - Remote View Signaling Models (`/rtc-v2` mode=view)
 
+public enum RemoteCameraRole: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case front
+    case rear
+    case left
+    case right
+    case cabin1
+    case cabin2
+    case other
+
+    public var id: String { rawValue }
+
+    public var defaultTitle: String {
+        switch self {
+        case .front: return "前视"
+        case .rear: return "后视"
+        case .left: return "左侧"
+        case .right: return "右侧"
+        case .cabin1: return "车内1"
+        case .cabin2: return "车内2"
+        case .other: return "其他"
+        }
+    }
+
+    public var sortOrder: Int {
+        switch self {
+        case .front: return 0
+        case .rear: return 1
+        case .left: return 2
+        case .right: return 3
+        case .cabin1: return 4
+        case .cabin2: return 5
+        case .other: return 6
+        }
+    }
+
+    /// Standard Lynk & Co 900 camera IDs used as fallback when car `camlist` has not arrived yet.
+    public var fallbackCameraId: String? {
+        switch self {
+        case .front: return "4"
+        case .rear: return "5"
+        case .left: return "6"
+        case .right: return "7"
+        case .cabin1: return "15"
+        case .cabin2: return "oms_inner_front"
+        case .other: return nil
+        }
+    }
+}
+
 public struct RemoteCameraInfo: Identifiable, Equatable, Hashable, Sendable {
     public let id: String
     public let name: String
@@ -641,6 +690,39 @@ public struct RemoteCameraInfo: Identifiable, Equatable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.isAvailable = isAvailable
+    }
+
+    public var role: RemoteCameraRole {
+        let lowId = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let lowName = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch lowId {
+        case "4", "10": return .front
+        case "5", "11": return .rear
+        case "6", "12": return .left
+        case "7", "13": return .right
+        case "15", "30": return .cabin1
+        case "oms_inner_front": return .cabin2
+        default: break
+        }
+        if lowName.contains("车内2") || lowName.contains("内2") || lowId.contains("oms") {
+            return .cabin2
+        }
+        if lowName.contains("车内") || lowName.contains("座舱") || lowName.contains("cabin") || lowName.contains("inner") {
+            return .cabin1
+        }
+        if lowName.contains("前") || lowName.contains("front") || lowId.contains("front") {
+            return .front
+        }
+        if lowName.contains("后") || lowName.contains("rear") || lowName.contains("back") || lowId.contains("rear") || lowId.contains("back") {
+            return .rear
+        }
+        if lowName.contains("左") || lowName.contains("left") || lowId.contains("left") {
+            return .left
+        }
+        if lowName.contains("右") || lowName.contains("right") || lowId.contains("right") {
+            return .right
+        }
+        return .other
     }
 
     public static func friendlyName(for id: String, rawName: String?, fallbackIndex: Int) -> String {
@@ -665,15 +747,80 @@ public struct RemoteCameraInfo: Identifiable, Equatable, Hashable, Sendable {
         cameraId == "oms_inner_front"
     }
 
+    public static func extractIdString(_ raw: Any?) -> String? {
+        if let s = raw as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let n = raw as? NSNumber {
+            return n.stringValue
+        }
+        return nil
+    }
+
+    public static func parseCurrentCameraId(from json: [String: Any]) -> String? {
+        for key in ["current", "active", "active_id", "activeId", "cam", "cam_id", "camId", "camera_id", "id"] {
+            if let value = extractIdString(json[key]) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// Resilient parser accepting `cams` / `cameras` / `list` / `items`, string or numeric IDs, and bool or 0/1 availability.
     public static func parseCamList(from json: [String: Any]) -> [RemoteCameraInfo] {
-        guard let rawCams = json["cams"] as? [[String: Any]] else { return [] }
-        return rawCams.enumerated().compactMap { index, entry in
-            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
-            let name = friendlyName(for: id, rawName: entry["name"] as? String, fallbackIndex: index)
-            let avail = (entry["avail"] as? Bool) ?? true
-            return RemoteCameraInfo(id: id, name: name, isAvailable: avail)
+        let rawArray = (json["cams"] ?? json["cameras"] ?? json["list"] ?? json["items"]) as? [Any]
+        guard let rawArray else { return [] }
+
+        var seen: Set<String> = []
+        var items: [RemoteCameraInfo] = []
+        for (index, element) in rawArray.enumerated() {
+            if let entry = element as? [String: Any] {
+                let id = extractIdString(entry["id"])
+                    ?? extractIdString(entry["cam_id"])
+                    ?? extractIdString(entry["camId"])
+                    ?? extractIdString(entry["camera_id"])
+                guard let id, seen.insert(id).inserted else { continue }
+                let rawName = (entry["name"] as? String)
+                    ?? (entry["label"] as? String)
+                    ?? (entry["title"] as? String)
+                let name = friendlyName(for: id, rawName: rawName, fallbackIndex: index)
+                let avail: Bool
+                if let b = entry["avail"] as? Bool {
+                    avail = b
+                } else if let b = entry["available"] as? Bool {
+                    avail = b
+                } else if let b = entry["enabled"] as? Bool {
+                    avail = b
+                } else if let n = (entry["avail"] ?? entry["available"] ?? entry["enabled"]) as? NSNumber {
+                    avail = n.intValue != 0
+                } else {
+                    avail = true
+                }
+                items.append(RemoteCameraInfo(id: id, name: name, isAvailable: avail))
+            } else if let id = extractIdString(element), seen.insert(id).inserted {
+                let name = friendlyName(for: id, rawName: nil, fallbackIndex: index)
+                items.append(RemoteCameraInfo(id: id, name: name, isAvailable: true))
+            }
+        }
+
+        return items.sorted { lhs, rhs in
+            if lhs.role.sortOrder != rhs.role.sortOrder {
+                return lhs.role.sortOrder < rhs.role.sortOrder
+            }
+            return lhs.id < rhs.id
         }
     }
+
+    /// Standard fallback list for Lynk & Co 900 when car has not yet pushed `camlist`.
+    public static let lynk900FallbackCameras: [RemoteCameraInfo] = [
+        RemoteCameraInfo(id: "4", name: "前视", isAvailable: true),
+        RemoteCameraInfo(id: "5", name: "后视", isAvailable: true),
+        RemoteCameraInfo(id: "6", name: "左侧", isAvailable: true),
+        RemoteCameraInfo(id: "7", name: "右侧", isAvailable: true),
+        RemoteCameraInfo(id: "15", name: "车内1", isAvailable: true),
+        RemoteCameraInfo(id: "oms_inner_front", name: "车内2", isAvailable: true)
+    ]
 }
 
 public struct RemoteICEServer: Equatable, Sendable {

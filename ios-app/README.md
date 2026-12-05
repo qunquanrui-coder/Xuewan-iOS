@@ -1,6 +1,6 @@
 # 领驭 900（LynkPulse · iOS 源码工程）
 
-面向领克 900（Flyme Auto 2.5）及未来自研车机生态的 **100% 原生 Swift + SwiftUI 独立客户端**。采用深邃极光科技视觉体系，最低支持 **iOS 16.0**，使用 Xcode 27.2 / iOS 27.2 SDK 构建，原生适配标准 iPhone 与 iPhone Duo 折叠屏分栏。当前版本为 **`v1.2.1`（Build 27）**。
+面向领克 900（Flyme Auto 2.5）及未来自研车机生态的 **100% 原生 Swift + SwiftUI 独立客户端**。采用深邃极光科技视觉体系，最低支持 **iOS 16.0**，使用 Xcode 27.2 / iOS 27.2 SDK 构建，原生适配标准 iPhone 与 iPhone Duo 折叠屏分栏。当前版本为 **`v1.2.2`（Build 28）**。
 
 > **许可协议**：详见仓库根目录 [LICENSE](../LICENSE) —— **仅限个人学习、研究与自用，严禁任何形式商用**。
 

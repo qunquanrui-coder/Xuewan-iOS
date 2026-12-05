@@ -37,6 +37,8 @@ final class RemoteViewClient: ObservableObject {
     }
     @Published var cameras: [RemoteCameraInfo] = []
     @Published var activeCameraId: String?
+    @Published var preferredCameraRole: RemoteCameraRole?
+    @Published var isRefreshingCameras: Bool = false
     @Published var iceServerCount: Int = 0
     @Published var iceStateSummary: String = "未建立"
     @Published var dailyRemainingSec: Int = 0
@@ -71,6 +73,7 @@ final class RemoteViewClient: ObservableObject {
     private var countdownTask: Task<Void, Never>?
     private var talkTimerTask: Task<Void, Never>?
     private var keepaliveTask: Task<Void, Never>?
+    private var camListRetryTask: Task<Void, Never>?
     private var sessionId: String = ""
     private var activeBindingId: String?
     private var activeAttemptId: UUID?
@@ -124,6 +127,9 @@ final class RemoteViewClient: ObservableObject {
         connectTask = nil
         keepaliveTask?.cancel()
         keepaliveTask = nil
+        camListRetryTask?.cancel()
+        camListRetryTask = nil
+        isRefreshingCameras = false
         if sendBye, let ws = webSocketTask, !sessionId.isEmpty,
            let bye = ControlProtocolCodec.byeMessage(session: sessionId, reason: reason) {
             ws.send(.string(bye)) { _ in }
@@ -175,12 +181,38 @@ final class RemoteViewClient: ObservableObject {
     }
 
     func switchCamera(_ camera: RemoteCameraInfo) {
+        switchCameraById(camera.id, displayName: camera.name)
+    }
+
+    func switchCameraById(_ cameraId: String, displayName: String) {
         guard let ws = webSocketTask, !sessionId.isEmpty,
-              let msg = RemoteViewCodec.switchCameraMessage(session: sessionId, cameraId: camera.id)
+              let msg = RemoteViewCodec.switchCameraMessage(session: sessionId, cameraId: cameraId)
         else { return }
-        activeCameraId = camera.id
-        statusDetail = "正在切换至「\(camera.name)」…"
+        activeCameraId = cameraId
+        statusDetail = "正在切换至「\(displayName)」…"
         ws.send(.string(msg)) { _ in }
+        logHandler?("已请求切换摄像头：\(displayName)（id=\(cameraId)）", false)
+        if cameras.isEmpty {
+            requestCameraList()
+        }
+    }
+
+    var activeCameraRole: RemoteCameraRole? {
+        if let activeId = activeCameraId {
+            if let matched = cameras.first(where: { $0.id == activeId }) {
+                return matched.role
+            }
+            return RemoteCameraInfo(id: activeId, name: "", isAvailable: true).role
+        }
+        return preferredCameraRole
+    }
+
+    var activeCameraDisplayName: String? {
+        guard let activeId = activeCameraId else { return nil }
+        if let matched = cameras.first(where: { $0.id == activeId }) {
+            return matched.name
+        }
+        return RemoteCameraInfo.friendlyName(for: activeId, rawName: nil, fallbackIndex: 0)
     }
 
     /// Captures a crisp native-resolution frame directly from the live WebRTC video track and saves it to Photos.
@@ -246,7 +278,25 @@ final class RemoteViewClient: ObservableObject {
         guard let ws = webSocketTask, !sessionId.isEmpty,
               let msg = RemoteViewCodec.getCamerasMessage(session: sessionId)
         else { return }
+        isRefreshingCameras = true
         ws.send(.string(msg)) { _ in }
+    }
+
+    private func scheduleCamListRetryIfNeeded(attemptId: UUID) {
+        guard cameras.isEmpty, camListRetryTask == nil else { return }
+        camListRetryTask = Task { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.camListRetryTask = nil
+                }
+            }
+            for delayNs in [UInt64(900_000_000), UInt64(2_000_000_000)] {
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard !Task.isCancelled, let self, self.activeAttemptId == attemptId, self.isActive else { return }
+                if !self.cameras.isEmpty { return }
+                self.requestCameraList()
+            }
+        }
     }
 
     func toggleRemoteAudio() {
@@ -265,7 +315,7 @@ final class RemoteViewClient: ObservableObject {
         Task {
             let granted = await requestMicrophonePermission()
             guard granted else {
-                self.talkStatus = "未获得麦克风权限，请在 iPhone「设置 → 车机连接 → 麦克风」中允许访问。"
+                self.talkStatus = "未获得麦克风权限，请在 iPhone「设置 → 领驭 900 → 麦克风」中允许访问。"
                 self.logHandler?("远程喊话被拒绝：无麦克风权限。", true)
                 return
             }
@@ -453,27 +503,49 @@ final class RemoteViewClient: ObservableObject {
                 }
                 sendViewAuth(force: true)
                 requestCameraList()
+                if let attemptId = activeAttemptId {
+                    scheduleCamListRetryIfNeeded(attemptId: attemptId)
+                }
                 statusDetail = "车机在线，正在请求摄像头列表与视频流…"
             } else {
                 phase = .waitingCar
                 statusDetail = "车机当前不在线，请确认车机已启动 LIGHTBOX MAX。"
             }
 
-        case "camlist":
-            let parsed = RemoteCameraInfo.parseCamList(from: json)
-            cameras = parsed
-            if let current = json["current"] as? String, !current.isEmpty {
-                activeCameraId = current
-            } else if activeCameraId == nil {
-                activeCameraId = parsed.first(where: { $0.isAvailable })?.id ?? parsed.first?.id
+        case "authok":
+            let embedded = RemoteCameraInfo.parseCamList(from: json)
+            if !embedded.isEmpty {
+                applyParsedCameras(embedded, json: json, onLog: onLog)
+            } else if cameras.isEmpty {
+                requestCameraList()
             }
-            onLog?("获取车机摄像头列表：\(parsed.map { $0.name }.joined(separator: "、"))", false)
+
+        case "camlist", "cameras", "cam_list":
+            let parsed = RemoteCameraInfo.parseCamList(from: json)
+            applyParsedCameras(parsed, json: json, onLog: onLog)
+
+        case "cam", "cam_ok", "cam_switched", "camera":
+            if let current = RemoteCameraInfo.parseCurrentCameraId(from: json) {
+                activeCameraId = current
+                let label = activeCameraDisplayName ?? current
+                statusDetail = "当前视角：\(label)"
+                onLog?("车机已确认切换至视角：\(label)（id=\(current)）", false)
+            }
 
         case "view_started":
             let daily = max(0, (json["daily_remaining_sec"] as? NSNumber)?.intValue ?? dailyRemainingSec)
             let sessionRem = max(0, (json["session_remaining_sec"] as? NSNumber)?.intValue ?? sessionRemainingSec)
             dailyRemainingSec = daily
             sessionRemainingSec = min(daily, sessionRem)
+            let embedded = RemoteCameraInfo.parseCamList(from: json)
+            if !embedded.isEmpty {
+                applyParsedCameras(embedded, json: json, onLog: onLog)
+            } else if cameras.isEmpty {
+                requestCameraList()
+                if let attemptId = activeAttemptId {
+                    scheduleCamListRetryIfNeeded(attemptId: attemptId)
+                }
+            }
             startCountdownIfNeeded()
 
         case "offer":
@@ -481,6 +553,9 @@ final class RemoteViewClient: ObservableObject {
             phase = .negotiating
             statusDetail = "已收到车机视频 Offer，正在协商 WebRTC 媒体通道…"
             onLog?("收到车机 SDP Offer（\(sdp.count) 字节）。", false)
+            if cameras.isEmpty {
+                requestCameraList()
+            }
             handleRemoteOffer(sdp: sdp, onLog: onLog)
 
         case "answer":
@@ -532,7 +607,28 @@ final class RemoteViewClient: ObservableObject {
             statusDetail = "车机已主动结束本次远程查看。"
 
         default:
-            break
+            onLog?("收到其他远程查看信令消息：t=\(type)", false)
+        }
+    }
+
+    private func applyParsedCameras(_ parsed: [RemoteCameraInfo], json: [String: Any], onLog: ((String, Bool) -> Void)?) {
+        isRefreshingCameras = false
+        camListRetryTask?.cancel()
+        camListRetryTask = nil
+        cameras = parsed
+        if let current = RemoteCameraInfo.parseCurrentCameraId(from: json) {
+            activeCameraId = current
+        } else if activeCameraId == nil {
+            activeCameraId = parsed.first(where: { $0.isAvailable })?.id ?? parsed.first?.id
+        }
+        onLog?("获取车机摄像头列表（\(parsed.count) 路）：\(parsed.map { "\($0.name)(\($0.id))" }.joined(separator: "、"))", false)
+
+        // If user pre-selected a direction before connecting, switch right after camlist arrives.
+        if let desiredRole = preferredCameraRole,
+           let target = parsed.first(where: { $0.role == desiredRole && $0.isAvailable }),
+           target.id != activeCameraId {
+            preferredCameraRole = nil
+            switchCamera(target)
         }
     }
 
@@ -580,6 +676,10 @@ final class RemoteViewClient: ObservableObject {
                     self.phase = .streaming
                     self.statusDetail = "已接通实时视频流。"
                     onLog?("WebRTC 视频轨道已接通。", false)
+                    if self.cameras.isEmpty {
+                        self.requestCameraList()
+                        self.scheduleCamListRetryIfNeeded(attemptId: attemptId)
+                    }
                 }
             },
             onIceStateChange: { [weak self] stateText, isConnected in
