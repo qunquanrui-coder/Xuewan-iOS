@@ -427,8 +427,8 @@ struct VehicleInfoView: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(alignment: .center, spacing: 10) {
-                VStack(spacing: 14) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(spacing: 28) {
                     if let fl { tireCalloutCard(fl, severity: flSev, align: .leading) }
                     if let rl { tireCalloutCard(rl, severity: rlSev, align: .leading) }
                 }
@@ -441,7 +441,7 @@ struct VehicleInfoView: View {
                     rrSeverity: rrSev
                 )
 
-                VStack(spacing: 14) {
+                VStack(spacing: 28) {
                     if let fr { tireCalloutCard(fr, severity: frSev, align: .trailing) }
                     if let rr { tireCalloutCard(rr, severity: rrSev, align: .trailing) }
                 }
@@ -1104,7 +1104,7 @@ private struct VehicleSharePosterCard: View {
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer()
-                Text("v1.2.0")
+                Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.1")")
                     .font(.caption2.monospaced())
                     .foregroundStyle(AuroraPalette.cyan.opacity(0.85))
             }
@@ -1329,13 +1329,34 @@ struct VehicleDualEnergyCard: View {
     }
 }
 
-// MARK: - Top-Down Lynk & Co 900 Vector Silhouette for Four-Wheel TPMS
+// MARK: - Animated 3D Top-Down Lynk & Co 900 Studio Car for Four-Wheel TPMS
 
 private struct Lynk900TopDownSilhouette: View {
     let flSeverity: TelemetryAlertSeverity
     let frSeverity: TelemetryAlertSeverity
     let rlSeverity: TelemetryAlertSeverity
     let rrSeverity: TelemetryAlertSeverity
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var isBreathing = false
+    @State private var scanProgress: CGFloat = -0.35
+    @State private var welcomeFlash = false
+
+    private var hasCritical: Bool {
+        [flSeverity, frSeverity, rlSeverity, rrSeverity].contains(.critical)
+    }
+
+    private var hasWarning: Bool {
+        [flSeverity, frSeverity, rlSeverity, rrSeverity].contains(.warning)
+    }
+
+    private var ambientTint: Color {
+        if hasCritical { return .red }
+        if hasWarning { return AuroraPalette.amber }
+        return AuroraPalette.cyan
+    }
 
     var body: some View {
         VStack(spacing: 4) {
@@ -1344,74 +1365,212 @@ private struct Lynk900TopDownSilhouette: View {
                 .foregroundStyle(.secondary)
 
             ZStack {
-                VStack(spacing: 48) {
-                    HStack(spacing: 62) {
-                        wheelPill(flSeverity)
-                        wheelPill(frSeverity)
-                    }
-                    HStack(spacing: 62) {
-                        wheelPill(rlSeverity)
-                        wheelPill(rrSeverity)
-                    }
-                }
+                // 1. Soft breathing aurora underbody ambient glow
+                Ellipse()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                ambientTint.opacity(isBreathing ? (colorScheme == .dark ? 0.34 : 0.22) : (colorScheme == .dark ? 0.16 : 0.09)),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 8,
+                            endRadius: 68
+                        )
+                    )
+                    .frame(width: 112, height: 196)
 
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                // 2. Front headlight welcome beam cone (subtly breathing, bursts on tap)
+                TriangleBeam()
                     .fill(
                         LinearGradient(
-                            colors: [Color.teal.opacity(0.28), Color.blue.opacity(0.16)],
-                            startPoint: .top,
-                            endPoint: .bottom
+                            colors: [
+                                AuroraPalette.cyan.opacity(welcomeFlash ? 0.62 : (isBreathing ? 0.26 : 0.10)),
+                                Color.clear
+                            ],
+                            startPoint: .bottom,
+                            endPoint: .top
                         )
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .stroke(Color.teal.opacity(0.65), lineWidth: 1.5)
-                    )
-                    .frame(width: 68, height: 138)
+                    .frame(width: 72, height: 28)
+                    .blur(radius: welcomeFlash ? 4 : 6)
+                    .offset(y: -96)
 
-                VStack(spacing: 7) {
-                    Capsule()
-                        .fill(Color.cyan.opacity(0.85))
-                        .frame(width: 44, height: 3)
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(0.16))
-                        .frame(width: 48, height: 22)
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
-                        .overlay(
-                            Text("900")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(.teal)
+                // 3. Four-wheel animated TPMS status indicators + outward telemetry ticks
+                VStack(spacing: 74) {
+                    HStack(spacing: 78) {
+                        wheelIndicator(flSeverity, isLeft: true)
+                        wheelIndicator(frSeverity, isLeft: false)
+                    }
+                    HStack(spacing: 78) {
+                        wheelIndicator(rlSeverity, isLeft: true)
+                        wheelIndicator(rrSeverity, isLeft: false)
+                    }
+                }
+                .offset(y: 4)
+
+                // 4. High-res 3D orthographic Lynk & Co 900 studio render + masked dynamic scanline
+                ZStack {
+                    Image("Lynk900TopDown")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 96, height: 184)
+                        .shadow(
+                            color: Color.black.opacity(colorScheme == .dark ? 0.55 : 0.28),
+                            radius: colorScheme == .dark ? 10 : 7,
+                            x: 0,
+                            y: 5
                         )
-                        .frame(width: 46, height: 42)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(0.14))
-                        .frame(width: 44, height: 14)
+
+                    // Masked aurora laser scanline sweeping cleanly across the 3D bodywork
+                    if !reduceMotion {
+                        GeometryReader { geo in
+                            let h = geo.size.height
+                            VStack(spacing: 0) {
+                                LinearGradient(
+                                    colors: [
+                                        Color.clear,
+                                        ambientTint.opacity(welcomeFlash ? 0.42 : 0.16),
+                                        Color.white.opacity(welcomeFlash ? 0.90 : 0.55),
+                                        ambientTint.opacity(welcomeFlash ? 0.50 : 0.22),
+                                        Color.clear
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .frame(height: 30)
+                                .offset(y: scanProgress * (h + 44) - 22)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        }
+                        .frame(width: 96, height: 184)
+                        .mask(
+                            Image("Lynk900TopDown")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 96, height: 184)
+                        )
+                        .allowsHitTesting(false)
+                    }
+
+                    // Breathing front LED signature glow
                     Capsule()
-                        .fill(Color.red.opacity(0.75))
-                        .frame(width: 46, height: 3)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    AuroraPalette.cyan.opacity(0.1),
+                                    Color.white.opacity(welcomeFlash ? 0.95 : (isBreathing ? 0.85 : 0.45)),
+                                    AuroraPalette.cyan.opacity(0.1)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: 54, height: 2.5)
+                        .blur(radius: welcomeFlash ? 2.5 : 1.8)
+                        .offset(y: -85)
+
+                    // Breathing crimson full-width tail lightbar glow
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.red.opacity(0.15),
+                                    Color.red.opacity(isBreathing ? 0.92 : 0.48),
+                                    Color.red.opacity(0.15)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: 58, height: 2.5)
+                        .blur(radius: 2.2)
+                        .offset(y: 85)
                 }
             }
-            .frame(width: 82, height: 144)
+            .frame(width: 112, height: 196)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                triggerWelcomeSweep()
+            }
+            .accessibilityLabel("领克 900 动态俯视模型，轻点触发迎宾扫光")
 
             Text("车尾")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                isBreathing = true
+            }
+            scanProgress = -0.25
+            withAnimation(.linear(duration: 3.4).repeatForever(autoreverses: false)) {
+                scanProgress = 1.25
+            }
+        }
     }
 
-    private func wheelPill(_ sev: TelemetryAlertSeverity) -> some View {
+    private func triggerWelcomeSweep() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.easeOut(duration: 0.22)) {
+            welcomeFlash = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+            withAnimation(.easeInOut(duration: 0.45)) {
+                welcomeFlash = false
+            }
+        }
+    }
+
+    private func wheelIndicator(_ sev: TelemetryAlertSeverity, isLeft: Bool) -> some View {
         let color: Color = {
             switch sev {
-            case .normal: return .teal
-            case .warning: return .orange
+            case .normal: return AuroraPalette.cyan
+            case .warning: return AuroraPalette.amber
             case .critical: return .red
             }
         }()
-        return RoundedRectangle(cornerRadius: 3, style: .continuous)
-            .fill(color)
-            .frame(width: 7, height: 26)
-            .shadow(color: color.opacity(0.45), radius: sev == .normal ? 0 : 4)
+        let isAlert = sev != .normal
+
+        return HStack(spacing: 2) {
+            if isLeft {
+                Capsule()
+                    .fill(color.opacity(isBreathing ? 0.85 : 0.35))
+                    .frame(width: 7, height: 1.5)
+            }
+            ZStack {
+                // Pulsing halo behind each wheel
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(color.opacity(isBreathing ? (isAlert ? 0.55 : 0.28) : 0.08))
+                    .frame(width: 12, height: 32)
+                    .scaleEffect(isBreathing ? (isAlert ? 1.38 : 1.15) : 0.92)
+                    .blur(radius: isAlert ? 3 : 2)
+
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(color)
+                    .frame(width: 5.5, height: 26)
+                    .shadow(color: color.opacity(isAlert ? 0.85 : 0.45), radius: isAlert ? 5 : 2.5)
+            }
+            if !isLeft {
+                Capsule()
+                    .fill(color.opacity(isBreathing ? 0.85 : 0.35))
+                    .frame(width: 7, height: 1.5)
+            }
+        }
+    }
+}
+
+private struct TriangleBeam: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX + rect.width * 0.26, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX - rect.width * 0.26, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 
