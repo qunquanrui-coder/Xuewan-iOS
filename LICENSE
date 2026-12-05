@@ -1,0 +1,61 @@
+领驭 900（LynkPulse）非商业个人许可协议
+LynkPulse Non-Commercial Personal Use License
+
+Copyright (c) 2026 qunquanrui-coder. All rights reserved.
+
+================================================================================
+中文条款（具有同等约束力）
+================================================================================
+
+本软件及仓库内的全部源代码、编译产物（包括但不限于 IPA 安装包、软件源清单）、
+图标设计、界面样式与文档（统称“本作品”）仅面向个人学习、技术研究与个人自用开放，
+受以下条款严格约束：
+
+1. 允许的使用范围（个人非商用）
+   - 允许个人免费下载、阅读、编译本作品源码，并在个人自持设备上安装自用；
+   - 允许个人基于学习与自用目的修改本作品，但修改后的衍生作品必须同样保留本版权声明
+     与本非商业许可协议，且不得用于任何商业用途。
+
+2. 明确禁止的行为（严禁商用）
+   未经版权方书面许可，严禁任何个人、组织或商业机构将本作品（含源码、二进制包、
+   修改版或软件源链接）用于以下行为：
+   - 任何形式的商业销售、付费下载、会员收费、付费订阅源、付费代签名或捆绑销售；
+   - 集成至任何商业产品、商业车机方案、付费插件或营利性服务中；
+   - 去除、篡改原作者版权信息或以“官方版”“付费破解版”等名义进行二次打包传播；
+   - 将本作品用于违反法律法规、侵犯第三方合法权益或绕过商业授权校验的用途。
+
+3. 免责声明
+   本作品按“现状（AS IS）”提供，不附带任何明示或默示的担保（包括但不限于适销性、
+   特定用途适用性及不侵权担保）。在任何情况下，作者均不对因使用或无法使用本作品所
+   产生的任何直接或间接损失（包括车辆硬件、车机系统、数据或质保相关风险）承担责任。
+   使用者须自行评估实车使用风险并遵守当地交通法规与车厂质保条款。
+
+================================================================================
+English Terms
+================================================================================
+
+This software, its source code, compiled binaries (including IPA packages and
+repository manifests), visual assets, and documentation (collectively, the
+"Work") are licensed strictly for personal study, research, and non-commercial
+self-use under the following terms:
+
+1. Permitted Use (Non-Commercial Personal Use Only)
+   - Individuals may download, inspect, compile, and install the Work on their
+     own personal devices free of charge for non-commercial self-use.
+   - Personal modifications are permitted solely for non-commercial self-use,
+     provided this copyright notice and license text are retained in full.
+
+2. Prohibited Use (No Commercial Use)
+   Without prior written permission from the copyright holder, you may NOT:
+   - Sell, rent, lease, sublicense, or monetize the Work or any derivative work
+     in any form (including paid IPA downloads, paid signing/reselling, paid
+     App/ESign/SideStore repositories, or paywalled memberships);
+   - Incorporate the Work into any commercial product, commercial head-unit
+     software, or for-profit service;
+   - Remove or obscure copyright notices or redistribute rebranded packages for
+     commercial gain.
+
+3. Disclaimer of Warranty
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+   DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE WORK.

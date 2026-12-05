@@ -147,9 +147,14 @@ struct LightStudioView: View {
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .padding(6)
-                    .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .padding(8)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AuroraPalette.cyan.opacity(0.38), lineWidth: 1)
+                    )
+                    .shadow(color: AuroraPalette.cyan.opacity(0.16), radius: 8)
 
                 HStack {
                     Text("后灯实际像素预览（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)，左右各 123×8）")
@@ -166,9 +171,14 @@ struct LightStudioView: View {
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .padding(6)
-                        .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .padding(8)
+                        .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color.red.opacity(0.38), lineWidth: 1)
+                        )
+                        .shadow(color: Color.red.opacity(0.14), radius: 8)
 
                     // Physical Lynk & Co 900 center tail emblem gap indicator
                     VStack(spacing: 1) {

@@ -43,14 +43,14 @@ struct CheckVehicleStatusIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let vehicle = MobileSecureKeychain.shared.loadBoundVehicle() else {
-            return .result(dialog: "尚未绑定车辆，请先打开「车机连接」扫码绑定领克 900。")
+            return .result(dialog: "尚未绑定车辆，请先打开「领驭 900」扫码绑定爱车。")
         }
 
         let cacheKey = "cached_vehicle_state_v1_\(vehicle.bindingId)"
         guard let data = UserDefaults.standard.data(forKey: cacheKey),
               let flat = try? JSONDecoder().decode([String: String].self, from: data),
               !flat.isEmpty else {
-            return .result(dialog: "\(vehicle.vehicleName) 暂无本地缓存车况，请打开「车机连接」刷新一次车辆信息。")
+            return .result(dialog: "\(vehicle.vehicleName) 暂无本地缓存车况，请打开「领驭 900」刷新一次车辆信息。")
         }
 
         let snap = VehicleTelemetrySnapshot.parse(from: flat)

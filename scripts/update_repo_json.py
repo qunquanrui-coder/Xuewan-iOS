@@ -36,19 +36,23 @@ def main() -> None:
     cdn_icon_url = f"https://cdn.jsdelivr.net/gh/{REPO_SLUG}@main/ios-app/LightboxTrial/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 
     data = json.loads(REPO_JSON.read_text(encoding="utf-8"))
+    data["name"] = "领驭 900（LynkPulse）iOS 订阅源"
+    data["subtitle"] = "领克 900（Flyme Auto 2.5）独立原生 SwiftUI 车机互联客户端"
+    data["description"] = "领驭 900（LynkPulse）原生 SwiftUI iOS 客户端订阅源，兼容全能签（ESign）、轻松签、SideStore 与 AltStore。保持原 Bundle ID 与同一签名证书即可直接覆盖更新，仅限个人学习与自用，禁止商用。"
     data["iconURL"] = cdn_icon_url
     app = data["apps"][0]
+    app["name"] = "领驭 900（LynkPulse）"
+    app["developerName"] = "LynkPulse · 个人非商用版"
+    app["subtitle"] = "旗舰车况看板 · 远程看车抓拍 · 灯语创作 · 多屏 ADB 装机"
     app["iconURL"] = cdn_icon_url
     app["localizedDescription"] = (
-        "学玩 LIGHTBOX 手机端（领克 900 / Flyme Auto 2.5）原生 iOS 移植版：\n"
-        "• 官方车机包 OTA 下载、SHA-256 校验、随机热点网关发现、多屏空间（user 12/13/100）ADB 安装与权限体检\n"
-        "• 车机应用市场在线浏览、带进度下载并一键推送安装\n"
-        "• 行车记录仪热点扫码直连、在线播放、字节完整性校验与保存到相册\n"
-        "• 车辆实时信息全量中文看板、四轮胎压图示与离线缓存\n"
-        "• 远程灯语库、车机内置灯效、凝视场景开关与 WebRTC 实时查看/远程喊话\n"
-        "• 灯语创作工作室（前 364×28 / 后 246×8 双段布局、视频裁剪、本地分享与热点传车机）\n"
-        "• 社区动态、官方公告、行人停留预警配置与带图意见反馈\n"
-        "• 原生适配标准 iPhone（iOS 16+）与 iPhone Duo 折叠屏分栏布局"
+        "领驭 900（LynkPulse）—— 面向领克 900 与自研车机生态的 100% 原生 SwiftUI 独立 iOS 客户端（仅限个人学习与自用，禁止商用）：\n"
+        "• 深邃极光旗舰视觉：首页与车况双色油电续航看板、领克 900 矢量四轮胎压俯视图、油电出行占比、Swift Charts 90 天本地趋势图与自定义提醒阈值\n"
+        "• WebRTC 远程看车与喊话：多镜头切换（含车内 2 防镜像）、横竖屏全屏沉浸、4x 双指缩放拖动与帧级原画高清抓拍存相册\n"
+        "• 灯语创作工作室：前 364×28 / 后 246×8 双段像素画布、GIF 动图导入、视频裁剪、30 个本地收藏夹与热点直传车机\n"
+        "• 原生 Swift ADB 装机与市场：自定义 APK 与 OTA 校验推送、随机热点发现、多屏空间（user 12/13/100）安装与权限体检\n"
+        "• 行车记录仪热点扫码直连、字节完整性校验保存相册\n"
+        "• 原生 Siri & 快捷指令（App Intents）、标准 iPhone 与 iPhone Duo 折叠屏自适应分栏"
     )
     app["version"] = ver
     app["buildVersion"] = str(args.build)

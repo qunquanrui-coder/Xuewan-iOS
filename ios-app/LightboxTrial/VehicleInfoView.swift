@@ -755,119 +755,128 @@ struct VehicleDualEnergyCard: View {
         let evLow = thresholds.isLowEvRangeAlert(metrics.evRangeKm)
         let fuelLow = thresholds.isLowFuelAlert(metrics.fuelPct)
 
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
-                    let hasRange = snapshot.totalRangeKm != nil || snapshot.evRangeKm != nil
-                    Text(hasRange ? "综合续航里程" : "当前表显电量")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.75))
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(snapshot.totalRangeKm ?? snapshot.evRangeKm ?? snapshot.batteryPercent ?? "--")
-                            .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.white)
-                    }
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
-                    if let gear = snapshot.gear {
-                        Text(gear)
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.18), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    if let odo = snapshot.odometerKm {
-                        Text("总里程 \(odo)")
-                            .font(.caption2.monospacedDigit())
+        ZStack(alignment: .topTrailing) {
+            Circle()
+                .fill(AuroraPalette.cyan.opacity(0.22))
+                .frame(width: 160, height: 160)
+                .blur(radius: 44)
+                .offset(x: 40, y: -45)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        let hasRange = snapshot.totalRangeKm != nil || snapshot.evRangeKm != nil
+                        Text(hasRange ? "综合续航里程" : "当前表显电量")
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.white.opacity(0.75))
-                    }
-                }
-            }
-
-            // Dual-segment EV (teal) + Fuel (orange) range bar
-            if totalKm > 0 {
-                VStack(spacing: 6) {
-                    GeometryReader { geo in
-                        let w = max(1, geo.size.width)
-                        HStack(spacing: 3) {
-                            if evKm > 0 {
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(LinearGradient(colors: [Color(red: 0.12, green: 0.92, blue: 0.85), Color.cyan], startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: max(8, w * CGFloat(evShare)))
-                            }
-                            if fuelKm > 0 {
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(LinearGradient(colors: [.orange, Color(red: 1.0, green: 0.78, blue: 0.25)], startPoint: .leading, endPoint: .trailing))
-                            }
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(snapshot.totalRangeKm ?? snapshot.evRangeKm ?? snapshot.batteryPercent ?? "--")
+                                .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.white)
                         }
                     }
-                    .frame(height: 8)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
-
-                    HStack {
-                        if let evText = snapshot.evRangeKm {
-                            HStack(spacing: 4) {
-                                Circle().fill(Color.cyan).frame(width: 7, height: 7)
-                                Text("纯电 \(evText)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(evLow ? Color.yellow : Color.white)
-                            }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if let gear = snapshot.gear {
+                            Text(gear)
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.white)
                         }
-                        Spacer()
-                        if let fuelText = snapshot.fuelRangeKm {
-                            HStack(spacing: 4) {
-                                Circle().fill(Color.orange).frame(width: 7, height: 7)
-                                Text("燃油 \(fuelText)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
-                            }
+                        if let odo = snapshot.odometerKm {
+                            Text("总里程 \(odo)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.75))
                         }
                     }
                 }
-            }
 
-            // Battery SOC % + Remaining Fuel % / L progress pills
-            HStack(spacing: 10) {
-                if let socText = snapshot.batteryPercent {
-                    energyMiniGauge(
-                        icon: "battery.100.bolt",
-                        title: "表显电量",
-                        value: socText,
-                        progress: min(1, max(0, (metrics.batterySocPct ?? 0) / 100.0)),
-                        tint: Color(red: 0.20, green: 0.92, blue: 0.62),
-                        isAlert: false
-                    )
+                AuroraLightbarAccent()
+
+                // Dual-segment EV (teal) + Fuel (orange) range bar
+                if totalKm > 0 {
+                    VStack(spacing: 6) {
+                        GeometryReader { geo in
+                            let w = max(1, geo.size.width)
+                            HStack(spacing: 3) {
+                                if evKm > 0 {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(AuroraPalette.evGradient)
+                                        .frame(width: max(8, w * CGFloat(evShare)))
+                                }
+                                if fuelKm > 0 {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(AuroraPalette.fuelGradient)
+                                }
+                            }
+                        }
+                        .frame(height: 8)
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+
+                        HStack {
+                            if let evText = snapshot.evRangeKm {
+                                HStack(spacing: 4) {
+                                    Circle().fill(AuroraPalette.cyan).frame(width: 7, height: 7)
+                                    Text("纯电 \(evText)")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(evLow ? Color.yellow : Color.white)
+                                }
+                            }
+                            Spacer()
+                            if let fuelText = snapshot.fuelRangeKm {
+                                HStack(spacing: 4) {
+                                    Circle().fill(AuroraPalette.amber).frame(width: 7, height: 7)
+                                    Text("燃油 \(fuelText)")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                }
+                            }
+                        }
+                    }
                 }
-                if let fuelText = snapshot.fuelLevel {
-                    energyMiniGauge(
-                        icon: "fuelpump.fill",
-                        title: "剩余油量",
-                        value: fuelText,
-                        progress: min(1, max(0, (metrics.fuelPct ?? 0) / 100.0)),
-                        tint: fuelLow ? .yellow : .orange,
-                        isAlert: fuelLow
-                    )
+
+                // Battery SOC % + Remaining Fuel % / L progress pills
+                HStack(spacing: 10) {
+                    if let socText = snapshot.batteryPercent {
+                        energyMiniGauge(
+                            icon: "battery.100.bolt",
+                            title: "表显电量",
+                            value: socText,
+                            progress: min(1, max(0, (metrics.batterySocPct ?? 0) / 100.0)),
+                            tint: AuroraPalette.emerald,
+                            isAlert: false
+                        )
+                    }
+                    if let fuelText = snapshot.fuelLevel {
+                        energyMiniGauge(
+                            icon: "fuelpump.fill",
+                            title: "剩余油量",
+                            value: fuelText,
+                            progress: min(1, max(0, (metrics.fuelPct ?? 0) / 100.0)),
+                            tint: fuelLow ? .yellow : AuroraPalette.amber,
+                            isAlert: fuelLow
+                        )
+                    }
                 }
             }
+            .padding(16)
         }
-        .padding(16)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.05, green: 0.22, blue: 0.28),
-                    Color(red: 0.07, green: 0.14, blue: 0.24)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
+        .background(AuroraPalette.heroGradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [AuroraPalette.cyan.opacity(0.45), Color.white.opacity(0.10)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.1
+                )
         )
+        .shadow(color: AuroraPalette.cyan.opacity(0.14), radius: 12, x: 0, y: 5)
     }
 
     private func energyMiniGauge(

@@ -218,9 +218,19 @@ struct RemoteViewScreen: View {
 
     private var videoPreviewCard: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.black)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(
+                            remote.phase == .streaming
+                                ? AuroraPalette.cyan.opacity(0.55)
+                                : Color.white.opacity(0.12),
+                            lineWidth: 1.2
+                        )
+                )
+                .shadow(color: remote.phase == .streaming ? AuroraPalette.cyan.opacity(0.22) : .clear, radius: 10)
 
             #if canImport(WebRTC)
             if let track = remote.remoteVideoTrack, !isFullscreen {

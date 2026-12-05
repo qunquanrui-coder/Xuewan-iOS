@@ -9,7 +9,6 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
     case dashcam
     case remote
     case lightStudio
-    case community
     case tools
 
     var id: String { rawValue }
@@ -24,7 +23,6 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
         case .dashcam: return "行车记录仪"
         case .remote: return "灯语与远程"
         case .lightStudio: return "灯语创作"
-        case .community: return "公告与服务"
         case .tools: return "工具与日志"
         }
     }
@@ -39,7 +37,6 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
         case .dashcam: return "video.badge.waveform"
         case .remote: return "sparkles"
         case .lightStudio: return "wand.and.stars"
-        case .community: return "megaphone.fill"
         case .tools: return "wrench.and.screwdriver"
         }
     }
@@ -64,9 +61,10 @@ private struct AdaptiveRootView: View {
 
     @State private var selectedDestination: AppDestination? = .dashboard
     @State private var compactTab: AppDestination = .dashboard
+    @State private var showVehicleInfoSheet = false
+    @State private var showLightStudioSheet = false
     @State private var showCarAppsSheet = false
     @State private var showCarMarketSheet = false
-    @State private var showCommunitySheet = false
 
     var body: some View {
         Group {
@@ -78,7 +76,7 @@ private struct AdaptiveRootView: View {
                             Label(dest.title, systemImage: dest.systemImage)
                         }
                     }
-                    .navigationTitle("车机连接")
+                    .navigationTitle("领驭 900")
                 } detail: {
                     destinationView(selectedDestination ?? .dashboard)
                 }
@@ -109,6 +107,26 @@ private struct AdaptiveRootView: View {
                     .tabItem { Label("工具日志", systemImage: "wrench.and.screwdriver") }
                     .tag(AppDestination.tools)
                 }
+                .sheet(isPresented: $showVehicleInfoSheet) {
+                    NavigationStack {
+                        VehicleInfoView(store: store, control: store.vehicleControl)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("关闭") { showVehicleInfoSheet = false }
+                                }
+                            }
+                    }
+                }
+                .sheet(isPresented: $showLightStudioSheet) {
+                    NavigationStack {
+                        LightStudioView(store: store)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("关闭") { showLightStudioSheet = false }
+                                }
+                            }
+                    }
+                }
                 .sheet(isPresented: $showCarAppsSheet) {
                     NavigationStack {
                         CarAppsView(store: store)
@@ -125,16 +143,6 @@ private struct AdaptiveRootView: View {
                             .toolbar {
                                 ToolbarItem(placement: .cancellationAction) {
                                     Button("关闭") { showCarMarketSheet = false }
-                                }
-                            }
-                    }
-                }
-                .sheet(isPresented: $showCommunitySheet) {
-                    NavigationStack {
-                        CommunityServicesView(store: store)
-                            .toolbar {
-                                ToolbarItem(placement: .cancellationAction) {
-                                    Button("关闭") { showCommunitySheet = false }
                                 }
                             }
                     }
@@ -161,19 +169,18 @@ private struct AdaptiveRootView: View {
         }
         .onChange(of: horizontalSizeClass) { newSizeClass in
             if newSizeClass == .regular {
-                if showCarAppsSheet {
+                if showVehicleInfoSheet {
+                    showVehicleInfoSheet = false
+                    selectedDestination = .vehicleInfo
+                } else if showLightStudioSheet {
+                    showLightStudioSheet = false
+                    selectedDestination = .lightStudio
+                } else if showCarAppsSheet {
                     showCarAppsSheet = false
                     selectedDestination = .carApps
                 } else if showCarMarketSheet {
                     showCarMarketSheet = false
                     selectedDestination = .carMarket
-                } else if showCommunitySheet {
-                    showCommunitySheet = false
-                    selectedDestination = .community
-                } else if compactTab == .remote && store.remoteHubTab == 2 {
-                    selectedDestination = .lightStudio
-                } else if compactTab == .remote && store.remoteHubTab == 3 {
-                    selectedDestination = .vehicleInfo
                 } else {
                     selectedDestination = compactTab
                 }
@@ -196,13 +203,11 @@ private struct AdaptiveRootView: View {
     private func handleAppIntentRoute(_ target: AppIntentRouteTarget) {
         switch target {
         case .vehicleInfo:
-            store.remoteHubTab = 3
             navigate(to: .vehicleInfo)
         case .remoteView:
             store.remoteHubTab = 1
             navigate(to: .remote)
         case .lightStudio:
-            store.remoteHubTab = 2
             navigate(to: .lightStudio)
         case .lightShow:
             store.remoteHubTab = 0
@@ -219,19 +224,19 @@ private struct AdaptiveRootView: View {
     }
 
     private func navigateCompact(to destination: AppDestination) {
+        showVehicleInfoSheet = false
+        showLightStudioSheet = false
+        showCarAppsSheet = false
+        showCarMarketSheet = false
         switch destination {
+        case .vehicleInfo:
+            showVehicleInfoSheet = true
+        case .lightStudio:
+            showLightStudioSheet = true
         case .carApps:
             showCarAppsSheet = true
         case .carMarket:
             showCarMarketSheet = true
-        case .community:
-            showCommunitySheet = true
-        case .vehicleInfo:
-            store.remoteHubTab = 3
-            compactTab = .remote
-        case .lightStudio:
-            store.remoteHubTab = 2
-            compactTab = .remote
         default:
             compactTab = destination
         }
@@ -265,10 +270,6 @@ private struct AdaptiveRootView: View {
         case .lightStudio:
             NavigationStack {
                 LightStudioView(store: store)
-            }
-        case .community:
-            NavigationStack {
-                CommunityServicesView(store: store)
             }
         case .tools:
             ToolsView(store: store) { dest in

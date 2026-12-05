@@ -784,12 +784,6 @@ final class AppSessionStore: ObservableObject {
                 onNavigate?(.installer)
                 return
             }
-            if host == "official-announcements" || host == "announcements" {
-                appendLog("通过系统深链打开官方公告页。")
-                refreshAnnouncements()
-                onNavigate?(.community)
-                return
-            }
         }
         handleUniversalQRCode(raw, onNavigate: onNavigate)
     }

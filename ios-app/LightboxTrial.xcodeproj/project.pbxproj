@@ -41,7 +41,7 @@
         A10000000000000000000038 /* CarAppsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000138; };
         A10000000000000000000039 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000139; };
         A10000000000000000000040 /* RemoteHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000140; };
-        A10000000000000000000041 /* CommunityServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000141; };
+        A10000000000000000000041 /* AuroraDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000141; };
         A10000000000000000000042 /* LightStudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000142; };
         A10000000000000000000043 /* LightStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000143; };
         A10000000000000000000091 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000802 /* WebRTC */; };
@@ -92,7 +92,7 @@
         A10000000000000000000138 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarAppsView.swift; sourceTree = "<group>"; };
         A10000000000000000000139 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
         A10000000000000000000140 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteHubView.swift; sourceTree = "<group>"; };
-        A10000000000000000000141 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityServicesView.swift; sourceTree = "<group>"; };
+        A10000000000000000000141 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraDesignSystem.swift; sourceTree = "<group>"; };
         A10000000000000000000142 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightStudioEngine.swift; sourceTree = "<group>"; };
         A10000000000000000000143 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightStudioView.swift; sourceTree = "<group>"; };
         A10000000000000000000144 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleTelemetryModels.swift; sourceTree = "<group>"; };
@@ -292,14 +292,14 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 24;
+                CURRENT_PROJECT_VERSION = 25;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = (
                     "$(inherited)",
                     "@executable_path/Frameworks",
                 );
-                MARKETING_VERSION = 1.0.0;
+                MARKETING_VERSION = 1.1.0;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -313,14 +313,14 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 24;
+                CURRENT_PROJECT_VERSION = 25;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = LightboxTrial/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = (
                     "$(inherited)",
                     "@executable_path/Frameworks",
                 );
-                MARKETING_VERSION = 1.0.0;
+                MARKETING_VERSION = 1.1.0;
                 PRODUCT_BUNDLE_IDENTIFIER = com.qunquanrui.xuewantrial;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
