@@ -223,3 +223,66 @@ public struct DashcamVideoItem: Identifiable, Equatable, Hashable, Codable, Send
         return items.sorted { $0.modifiedAt > $1.modifiedAt }
     }
 }
+
+/// Pure HTTP Range resumable download helpers (shared between app runtime and unit tests).
+public enum DashcamResumeHelper {
+    public enum ResponseAction: Equatable, Sendable {
+        case append(startOffset: Int64)
+        case overwriteFromZero
+        case alreadyComplete
+        case httpError(Int)
+    }
+
+    /// Computes safe resume byte offset from an existing partial cache file.
+    public static func resumeOffset(existingBytes: Int64, expectedSize: Int64) -> Int64 {
+        guard existingBytes > 0 else { return 0 }
+        if expectedSize > 0 && existingBytes >= expectedSize {
+            return 0
+        }
+        return existingBytes
+    }
+
+    /// Builds an RFC 9110 single-range header value (`bytes=<offset>-`) when resuming.
+    public static func rangeHeaderValue(fromOffset offset: Int64) -> String? {
+        guard offset > 0 else { return nil }
+        return "bytes=\(offset)-"
+    }
+
+    /// Decides whether to append (206), restart from zero (200), complete (416 on exact size), or error.
+    public static func resolveResponseAction(
+        statusCode: Int,
+        requestedOffset: Int64,
+        existingBytes: Int64,
+        expectedSize: Int64
+    ) -> ResponseAction {
+        if statusCode == 206 {
+            return requestedOffset > 0 ? .append(startOffset: requestedOffset) : .overwriteFromZero
+        }
+        if statusCode == 200 {
+            return .overwriteFromZero
+        }
+        if statusCode == 416 {
+            if expectedSize > 0 && existingBytes == expectedSize {
+                return .alreadyComplete
+            }
+            return .httpError(416)
+        }
+        if (200..<300).contains(statusCode) {
+            return .overwriteFromZero
+        }
+        return .httpError(statusCode)
+    }
+
+    /// Deterministic safe filename for persisting interrupted partial clip downloads.
+    public static func safePartialFilename(
+        host: String,
+        port: Int,
+        videoId: String,
+        size: Int64,
+        modifiedAt: Int64
+    ) -> String {
+        let safeHost = host.replacingOccurrences(of: ".", with: "_")
+        let safeId = videoId.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        return "\(safeHost)_\(port)_\(safeId)_\(max(0, size))_\(max(0, modifiedAt)).part"
+    }
+}

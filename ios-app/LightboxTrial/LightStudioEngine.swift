@@ -1,11 +1,135 @@
 import AVFoundation
 import CoreGraphics
+import CoreText
 import CryptoKit
 import Foundation
 import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+
+struct LightStudioImportedFont: Identifiable, Equatable {
+    let id: String
+    let path: String
+    let displayName: String
+}
+
+enum LightStudioCustomFontManager {
+    private static let cacheLock = NSLock()
+    private static var descriptorCache: [String: UIFontDescriptor] = [:]
+
+    private static var fontsDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("LightStudioFonts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func listImportedFonts() -> [LightStudioImportedFont] {
+        let dir = fontsDirectory
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        let filtered = urls.filter { LightStudioCustomFontValidation.allowedExtensions.contains($0.pathExtension.lowercased()) }
+        let sorted = filtered.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da > db
+        }
+        return sorted.map { url in
+            let name = displayName(forFontAt: url) ?? url.deletingPathExtension().lastPathComponent
+            return LightStudioImportedFont(id: url.lastPathComponent, path: url.path, displayName: name)
+        }
+    }
+
+    static func importFont(from sourceURL: URL) throws -> LightStudioImportedFont {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let filename = sourceURL.lastPathComponent
+        let data = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
+        if let errMsg = LightStudioCustomFontValidation.validate(filename: filename, byteCount: data.count) {
+            throw NSError(domain: "LightStudioFont", code: 1, userInfo: [NSLocalizedDescriptionKey: errMsg])
+        }
+
+        guard let descriptors = CTFontManagerCreateFontDescriptorsFromData(data as CFData) as? [CTFontDescriptor],
+              let first = descriptors.first else {
+            throw NSError(
+                domain: "LightStudioFont",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "无法解析该字体文件，请确认文件完整且为标准 TrueType / OpenType 字体。"]
+            )
+        }
+
+        let displayName = extractDisplayName(from: first) ?? sourceURL.deletingPathExtension().lastPathComponent
+        let ext = sourceURL.pathExtension.lowercased()
+        let hashPrefix = SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined()
+        let safeStem = sourceURL.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .prefix(32)
+        let dest = fontsDirectory.appendingPathComponent("\(safeStem)-\(hashPrefix).\(ext)")
+        try data.write(to: dest, options: .atomic)
+
+        cacheLock.lock()
+        descriptorCache[dest.path] = first as UIFontDescriptor
+        cacheLock.unlock()
+
+        return LightStudioImportedFont(id: dest.lastPathComponent, path: dest.path, displayName: displayName)
+    }
+
+    static func resolveFont(path: String?, size: CGFloat) -> UIFont {
+        guard let path, !path.isEmpty else {
+            return UIFont.systemFont(ofSize: size, weight: .bold)
+        }
+        cacheLock.lock()
+        if let cached = descriptorCache[path] {
+            cacheLock.unlock()
+            return UIFont(descriptor: cached, size: size)
+        }
+        cacheLock.unlock()
+
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path),
+              let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+              let first = descriptors.first else {
+            return UIFont.systemFont(ofSize: size, weight: .bold)
+        }
+        let uiDesc = first as UIFontDescriptor
+        cacheLock.lock()
+        descriptorCache[path] = uiDesc
+        cacheLock.unlock()
+        return UIFont(descriptor: uiDesc, size: size)
+    }
+
+    private static func displayName(forFontAt url: URL) -> String? {
+        guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+              let first = descriptors.first else {
+            return nil
+        }
+        return extractDisplayName(from: first)
+    }
+
+    private static func extractDisplayName(from descriptor: CTFontDescriptor) -> String? {
+        if let display = CTFontDescriptorCopyAttribute(descriptor, kCTFontDisplayNameAttribute) as? String, !display.isEmpty {
+            return display
+        }
+        if let family = CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) as? String, !family.isEmpty {
+            return family
+        }
+        if let name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String, !name.isEmpty {
+            return name
+        }
+        return nil
+    }
+}
 
 enum LightStudioSideMode: String, CaseIterable, Identifiable {
     case text = "text"
@@ -152,6 +276,10 @@ struct LightStudioSideConfig {
     var colorPresetId: String = "cyan"
     var motion: LightStudioMotion = .still
     var rearLayout: LightStudioRearLayout = .sameBothSides
+    var customFontPath: String? = nil
+    var customFontName: String? = nil
+    var fontScale: CGFloat = 1.0
+    var motionSpeed: Double = 1.0
     var image: UIImage? = nil
     var gifFrames: [UIImage] = []
     var gifTotalDuration: Double = 0
@@ -185,8 +313,11 @@ struct LightStudioSideConfig {
         let scaleMilli = Int((imageScale * 1000).rounded())
         let pxMilli = Int((panX * 1000).rounded())
         let pyMilli = Int((panY * 1000).rounded())
+        let fontMilli = Int((fontScale * 1000).rounded())
+        let speedMilli = Int((motionSpeed * 1000).rounded())
         let startDeci = Int((videoStartTime * 10).rounded())
-        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(rearLayout.rawValue)|\(imageRevision):G\(gifFrames.count)|\(scaleMilli):\(pxMilli):\(pyMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
+        let fontKey = customFontPath ?? "sys"
+        return "\(mode.rawValue)|\(text)|\(colorPresetId)|\(motion.rawValue)|\(rearLayout.rawValue)|FNT:\(fontKey):\(fontMilli):\(speedMilli)|\(imageRevision):G\(gifFrames.count)|\(scaleMilli):\(pxMilli):\(pyMilli)|V:\(videoRevision):\(startDeci):\(videoEndBehavior.rawValue)"
     }
 }
 
@@ -457,12 +588,13 @@ enum LightStudioRenderer {
                 let drawW = imgSize.width * fitScale
                 let drawH = imgSize.height * fitScale
                 var offsetX = (size.width - drawW) / 2.0 + config.panX * size.width * 0.5
+                let effectiveProgress = LightStudioCustomFontValidation.scaledProgress(progress, motionSpeed: config.motionSpeed)
                 if config.mode == .image && config.motion == .scrollLeft {
-                    offsetX -= CGFloat(progress) * size.width * 0.4
+                    offsetX -= CGFloat(effectiveProgress) * size.width * 0.4
                 }
                 let offsetY = (size.height - drawH) / 2.0 + config.panY * size.height * 0.5
                 let alpha: CGFloat = (config.mode == .image && config.motion == .pulse)
-                    ? CGFloat(0.45 + 0.55 * (0.5 + 0.5 * sin(progress * .pi * 2.0)))
+                    ? CGFloat(0.45 + 0.55 * (0.5 + 0.5 * sin(effectiveProgress * .pi * 2.0)))
                     : 1.0
                 cg.saveGState()
                 cg.setAlpha(alpha)
@@ -473,20 +605,22 @@ enum LightStudioRenderer {
                 let text = config.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { return }
 
+                let effectiveProgress = LightStudioCustomFontValidation.scaledProgress(progress, motionSpeed: config.motionSpeed)
                 let color: UIColor
                 switch config.motion {
                 case .rainbow:
-                    let hue = CGFloat(progress.truncatingRemainder(dividingBy: 1.0))
+                    let hue = CGFloat(effectiveProgress)
                     color = UIColor(hue: hue, saturation: 0.95, brightness: 1.0, alpha: 1.0)
                 case .pulse:
-                    let b = CGFloat(0.35 + 0.65 * (0.5 + 0.5 * sin(progress * .pi * 2.0)))
+                    let b = CGFloat(0.35 + 0.65 * (0.5 + 0.5 * sin(effectiveProgress * .pi * 2.0)))
                     color = config.accentUIColor.withAlphaComponent(b)
                 default:
                     color = config.accentUIColor
                 }
 
-                let fontSize = max(6.5, CGFloat(height) * 0.84)
-                let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+                let clampedFontScale = max(0.6, min(1.3, config.fontScale))
+                let fontSize = max(6.0, CGFloat(height) * 0.84 * clampedFontScale)
+                let font = LightStudioCustomFontManager.resolveFont(path: config.customFontPath, size: fontSize)
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: color
@@ -497,7 +631,7 @@ enum LightStudioRenderer {
 
                 if config.motion == .scrollLeft {
                     let span = size.width + textSize.width + 20.0
-                    let x = size.width - CGFloat(progress) * span
+                    let x = size.width - CGFloat(effectiveProgress) * span
                     nsText.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
                 } else {
                     let x = (size.width - textSize.width) / 2.0

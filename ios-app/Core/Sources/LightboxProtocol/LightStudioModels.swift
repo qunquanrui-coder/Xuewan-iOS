@@ -21,6 +21,34 @@ public enum LightStudioCanvasSpec {
     /// Supported dynamic clip durations in seconds (aligned with Android U3/A3.java)
     public static let supportedDurations: [Double] = [2.5, 5.0, 10.0, 20.0]
     public static let maxEntryBytes: Int = 31_457_280
+    /// Custom font import size limit aligned with official Android 3.6.7 (10 MB)
+    public static let maxCustomFontBytes: Int = 10 * 1024 * 1024
+}
+
+public enum LightStudioCustomFontValidation {
+    public static let allowedExtensions: Set<String> = ["ttf", "otf"]
+
+    /// Validates filename extension (.ttf / .otf) and size (<= 10 MB). Returns nil if valid.
+    public static func validate(filename: String, byteCount: Int) -> String? {
+        let ext = (filename as NSString).pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard allowedExtensions.contains(ext) else {
+            return "仅支持导入 .ttf 或 .otf 格式字体文件。"
+        }
+        guard byteCount > 0 else {
+            return "字体文件内容为空，无法导入。"
+        }
+        guard byteCount <= LightStudioCanvasSpec.maxCustomFontBytes else {
+            return "字体文件超过 10 MB 上限，请选用体积更小的精简字体。"
+        }
+        return nil
+    }
+
+    /// Applies user-selected motion speed multiplier (`0.5x`...`2.5x`) and wraps progress cleanly into `[0, 1)`.
+    public static func scaledProgress(_ progress: Double, motionSpeed: Double) -> Double {
+        let clampedSpeed = min(2.5, max(0.5, motionSpeed))
+        let raw = (progress * clampedSpeed).truncatingRemainder(dividingBy: 1.0)
+        return raw < 0 ? raw + 1.0 : raw
+    }
 }
 
 public enum LightStudioWorkKind: String, CaseIterable, Identifiable, Codable, Sendable {

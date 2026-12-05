@@ -438,8 +438,39 @@ public struct VehicleTelemetryDailyRecord: Codable, Equatable, Identifiable, Sen
     }
 }
 
+public struct VehicleDailyMileageDelta: Equatable, Identifiable, Sendable {
+    public var id: String { day }
+    public let day: String
+    public let deltaKm: Double
+
+    public init(day: String, deltaKm: Double) {
+        self.day = day
+        self.deltaKm = deltaKm
+    }
+}
+
 public enum VehicleTelemetryHistoryStore {
     public static let maxRetentionDays = 90
+
+    /// Computes non-negative day-over-day odometer deltas for bar-chart visualization.
+    /// Skips records without odometer or implausible single-step jumps (> 3000 km).
+    public static func dailyMileageDeltas(from records: [VehicleTelemetryDailyRecord]) -> [VehicleDailyMileageDelta] {
+        let sorted = records
+            .filter { $0.odometerKm != nil }
+            .sorted { $0.day < $1.day }
+        guard sorted.count >= 2 else { return [] }
+        var deltas: [VehicleDailyMileageDelta] = []
+        for idx in 1..<sorted.count {
+            guard let prev = sorted[idx - 1].odometerKm,
+                  let curr = sorted[idx].odometerKm else { continue }
+            let diff = curr - prev
+            if diff >= 0 && diff <= 3000 {
+                let rounded = (diff * 10).rounded() / 10.0
+                deltas.append(VehicleDailyMileageDelta(day: sorted[idx].day, deltaKm: rounded))
+            }
+        }
+        return deltas
+    }
 
     private static func storageKey(for bindingId: String) -> String {
         "vehicle_telemetry_history_v1_\(bindingId)"

@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct LightStudioView: View {
     @ObservedObject var store: AppSessionStore
@@ -21,12 +22,23 @@ struct LightStudioView: View {
     @State private var isPlayingPreview = false
     @State private var previewProgress: Double = 0.0
     @State private var previewTickCount: Int = 0
+    @State private var showLEDMatrixGrid = true
+
+    @State private var pickingCustomFont = false
+    @State private var importedFonts: [LightStudioImportedFont] = LightStudioCustomFontManager.listImportedFonts()
 
     @State private var isExporting = false
     @State private var exportProgress: Double = 0.0
 
     @State private var showQRScanner = false
     @State private var isTransferring = false
+
+    private static var fontImportTypes: [UTType] {
+        var types: [UTType] = [.font, .data]
+        if let ttf = UTType(filenameExtension: "ttf") { types.append(ttf) }
+        if let otf = UTType(filenameExtension: "otf") { types.append(otf) }
+        return types
+    }
 
     private let previewTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
 
@@ -104,6 +116,13 @@ struct LightStudioView: View {
                 handleCarReceiveQR(code)
             }
         }
+        .fileImporter(
+            isPresented: $pickingCustomFont,
+            allowedContentTypes: Self.fontImportTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleCustomFontImport(result)
+        }
     }
 
     // MARK: - Live Pixel Matrix Preview
@@ -127,19 +146,29 @@ struct LightStudioView: View {
 
         return Section {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(spacing: 8) {
                     Text("前灯实际像素预览（\(LightStudioCanvasSpec.frontWidth)×\(LightStudioCanvasSpec.frontHeight)）")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
+                    Button {
+                        showLEDMatrixGrid.toggle()
+                    } label: {
+                        Label("LED点阵", systemImage: showLEDMatrixGrid ? "circle.grid.3x3.fill" : "circle.grid.3x3")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(showLEDMatrixGrid ? .teal : .secondary)
+
                     if studio.workKind == .dynamicVideo {
                         Button {
                             isPlayingPreview.toggle()
                         } label: {
                             Label(isPlayingPreview ? "暂停" : "动效预览", systemImage: isPlayingPreview ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.caption)
+                                .font(.caption2.weight(.semibold))
                         }
                         .buttonStyle(.bordered)
+                        .tint(.teal)
                     }
                 }
 
@@ -147,14 +176,19 @@ struct LightStudioView: View {
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
+                    .overlay {
+                        if showLEDMatrixGrid {
+                            LEDMatrixMaskOverlay(pitch: 4.5)
+                        }
+                    }
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .padding(8)
                     .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(AuroraPalette.cyan.opacity(0.38), lineWidth: 1)
+                            .stroke(AuroraPalette.cyan.opacity(0.42), lineWidth: 1)
                     )
-                    .shadow(color: AuroraPalette.cyan.opacity(0.16), radius: 8)
+                    .shadow(color: AuroraPalette.cyan.opacity(0.20), radius: 8)
 
                 HStack {
                     Text("后灯实际像素预览（\(LightStudioCanvasSpec.rearWidth)×\(LightStudioCanvasSpec.rearHeight)，左右各 123×8）")
@@ -171,14 +205,19 @@ struct LightStudioView: View {
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
+                        .overlay {
+                            if showLEDMatrixGrid {
+                                LEDMatrixMaskOverlay(pitch: 4.0)
+                            }
+                        }
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .padding(8)
                         .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color.red.opacity(0.38), lineWidth: 1)
+                                .stroke(Color.red.opacity(0.42), lineWidth: 1)
                         )
-                        .shadow(color: Color.red.opacity(0.14), radius: 8)
+                        .shadow(color: Color.red.opacity(0.18), radius: 8)
 
                     // Physical Lynk & Co 900 center tail emblem gap indicator
                     VStack(spacing: 1) {
@@ -378,6 +417,75 @@ struct LightStudioView: View {
                         }
                     }
                 }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("自定义字体（.ttf / .otf ≤ 10 MB）", systemImage: "textformat")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(sideBinding.wrappedValue.customFontName ?? "系统默认粗体")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.teal)
+                            .lineLimit(1)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            pickingCustomFont = true
+                        } label: {
+                            Label("从“文件”导入字体", systemImage: "folder.badge.plus")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.teal)
+
+                        if sideBinding.wrappedValue.customFontPath != nil {
+                            Button("恢复默认") {
+                                sideBinding.customFontPath.wrappedValue = nil
+                                sideBinding.customFontName.wrappedValue = nil
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    if !importedFonts.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(importedFonts) { font in
+                                    let active = sideBinding.wrappedValue.customFontPath == font.path
+                                    Button {
+                                        sideBinding.customFontPath.wrappedValue = font.path
+                                        sideBinding.customFontName.wrappedValue = font.displayName
+                                    } label: {
+                                        Text(font.displayName)
+                                            .font(.caption2.weight(active ? .semibold : .regular))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(active ? Color.teal.opacity(0.20) : Color.secondary.opacity(0.12), in: Capsule())
+                                            .overlay(
+                                                Capsule().stroke(active ? Color.teal : Color.clear, lineWidth: 1)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("字号比例")
+                            .font(.caption)
+                        Spacer()
+                        Text("\(Int((sideBinding.wrappedValue.fontScale * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.teal)
+                    }
+                    Slider(value: sideBinding.fontScale, in: 0.6...1.3, step: 0.05)
+                }
             } else if sideBinding.wrappedValue.mode == .image {
                 if isRear {
                     PhotosPicker(selection: $rearPhotoItem, matching: .images) {
@@ -470,6 +578,20 @@ struct LightStudioView: View {
                 Picker("动态效果", selection: sideBinding.motion) {
                     ForEach(LightStudioMotion.allCases) { m in
                         Text(m.title).tag(m)
+                    }
+                }
+
+                if sideBinding.wrappedValue.motion != .still {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("动效速度")
+                                .font(.caption)
+                            Spacer()
+                            Text(String(format: "%.1fx", sideBinding.wrappedValue.motionSpeed))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.teal)
+                        }
+                        Slider(value: sideBinding.motionSpeed, in: 0.5...2.5, step: 0.1)
                     }
                 }
             }
@@ -790,6 +912,48 @@ struct LightStudioView: View {
         sendPackage(pkg, to: endpoint)
     }
 
+    private func handleCustomFontImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            if (error as NSError).code != NSUserCancelledError {
+                studio.exportIsError = true
+                studio.exportStatus = "选择字体失败：\(error.localizedDescription)"
+            }
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let isRear = (studio.editingSide == 1)
+            Task {
+                do {
+                    let imported = try await Task.detached(priority: .userInitiated) {
+                        try LightStudioCustomFontManager.importFont(from: url)
+                    }.value
+                    let refreshedList = await Task.detached(priority: .utility) {
+                        LightStudioCustomFontManager.listImportedFonts()
+                    }.value
+                    await MainActor.run {
+                        importedFonts = refreshedList
+                        if isRear {
+                            studio.rearConfig.customFontPath = imported.path
+                            studio.rearConfig.customFontName = imported.displayName
+                        } else {
+                            studio.frontConfig.customFontPath = imported.path
+                            studio.frontConfig.customFontName = imported.displayName
+                        }
+                        studio.exportIsError = false
+                        studio.exportStatus = "已为\(isRear ? "后灯" : "前灯")应用自定义字体「\(imported.displayName)」。"
+                        store.appendLog("灯语创作导入自定义字体：\(imported.displayName)（\(isRear ? "后灯" : "前灯")）")
+                    }
+                } catch {
+                    await MainActor.run {
+                        studio.exportIsError = true
+                        studio.exportStatus = error.localizedDescription
+                        store.appendLog("灯语创作导入字体失败：\(error.localizedDescription)", isError: true)
+                    }
+                }
+            }
+        }
+    }
+
     private func sendPackage(_ pkg: ReadyLightStudioPackage, to endpoint: LightStudioReceiveEndpoint) {
         isTransferring = true
         studio.exportIsError = false
@@ -817,5 +981,31 @@ struct LightStudioView: View {
                 store.appendLog("灯语创作发送失败：\(error.localizedDescription)", isError: true)
             }
         }
+    }
+}
+
+/// Renders a dark physical LED diode matrix grille mask over the pixel preview so individual LED beads stand out realistically.
+private struct LEDMatrixMaskOverlay: View {
+    let pitch: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            let step = max(3.0, pitch)
+            var path = Path()
+            var x: CGFloat = 0
+            while x <= size.width {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                x += step
+            }
+            var y: CGFloat = 0
+            while y <= size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                y += step
+            }
+            context.stroke(path, with: .color(.black.opacity(0.55)), lineWidth: 1.0)
+        }
+        .allowsHitTesting(false)
     }
 }

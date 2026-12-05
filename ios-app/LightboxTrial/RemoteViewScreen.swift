@@ -10,6 +10,7 @@ struct RemoteViewScreen: View {
     @State private var lastZoomScale: CGFloat = 1.0
     @State private var panOffset: CGSize = .zero
     @State private var lastPanOffset: CGSize = .zero
+    @State private var pedestrianAlertExpanded = false
 
     var body: some View {
         List {
@@ -186,6 +187,8 @@ struct RemoteViewScreen: View {
                         }
                     }
                 }
+
+                pedestrianAlertSection
 
                 Section("通道与手势说明") {
                     Text("画面支持双指缩放（最高 4 倍）、拖动查看细节、双击复位，以及横屏全屏查看与高清抓拍存相册。退出页面、切到后台或锁屏会自动结束查看，避免消耗每日时长。")
@@ -372,6 +375,168 @@ struct RemoteViewScreen: View {
         let mins = total / 60
         let secs = total % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+
+    // MARK: - Collapsible Pedestrian Dwell Alert (Synced with Android 3.6.7)
+
+    private var pedestrianAlertSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $pedestrianAlertExpanded) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        if store.isLoadingPedestrianAlert {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在同步云端配置…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if let state = store.pedestrianAlert {
+                            AuroraStatusPill(
+                                text: state.allowed ? (state.enabled ? "哨兵预警已开启" : "预警已关闭") : "暂未开放",
+                                tint: state.allowed ? (state.enabled ? AuroraPalette.emerald : .secondary) : .orange
+                            )
+                        } else {
+                            Text("点击右侧按钮从云端同步行人停留预警设置")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            store.refreshPedestrianAlert()
+                        } label: {
+                            Label("刷新", systemImage: "arrow.clockwise")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(store.isLoadingPedestrianAlert)
+                    }
+
+                    if let msg = store.pedestrianAlertMessage {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(store.pedestrianAlertIsError ? Color.red : Color.teal)
+                    }
+
+                    if let state = store.pedestrianAlert, state.allowed {
+                        if let incident = state.incidentId {
+                            HStack(spacing: 10) {
+                                Label("检测到未确认停留事件（#\(incident.prefix(8))）", systemImage: "figure.stand.line.dotted.figure.stand")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                Spacer()
+                                Button("确认已知") {
+                                    store.ackPedestrianIncident()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                                .disabled(store.isLoadingPedestrianAlert)
+                            }
+                            .padding(10)
+                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
+                        Toggle(
+                            "开启行人停留预警",
+                            isOn: Binding(
+                                get: { store.pedestrianAlert?.enabled ?? false },
+                                set: { store.pedestrianAlert?.enabled = $0 }
+                            )
+                        )
+                        .font(.subheadline)
+
+                        Toggle(
+                            "仅在锁车停放时触发",
+                            isOn: Binding(
+                                get: { store.pedestrianAlert?.lockedOnly ?? true },
+                                set: { store.pedestrianAlert?.lockedOnly = $0 }
+                            )
+                        )
+                        .font(.subheadline)
+
+                        Toggle(
+                            "仅识别制服/特殊目标（高精准）",
+                            isOn: Binding(
+                                get: { store.pedestrianAlert?.policeOnly ?? true },
+                                set: { store.pedestrianAlert?.policeOnly = $0 }
+                            )
+                        )
+                        .font(.subheadline)
+
+                        ForEach(state.numericFields.indices, id: \.self) { idx in
+                            let field = state.numericFields[idx]
+                            Stepper(
+                                value: Binding(
+                                    get: { store.pedestrianAlert?.numericFields[idx].value ?? field.value },
+                                    set: { store.pedestrianAlert?.numericFields[idx].value = $0 }
+                                ),
+                                in: 0...86400,
+                                step: field.stepSize
+                            ) {
+                                HStack {
+                                    Text(field.label)
+                                        .font(.caption)
+                                    Spacer()
+                                    Text("\(field.value)")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(.teal)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                store.savePedestrianAlert()
+                            } label: {
+                                Label("保存预警设置", systemImage: "checkmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.teal)
+                            .disabled(store.isLoadingPedestrianAlert)
+
+                            Button("暂停 30 分") {
+                                store.pausePedestrianAlert(minutes: 30)
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .disabled(store.isLoadingPedestrianAlert)
+
+                            Button("恢复") {
+                                store.pausePedestrianAlert(minutes: 0)
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .disabled(store.isLoadingPedestrianAlert)
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                HStack(spacing: 10) {
+                    AuroraIconBadge(
+                        systemImage: "figure.walk.motion",
+                        colors: [AuroraPalette.amber, Color.orange],
+                        size: 32,
+                        cornerRadius: 9
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("行人停留预警")
+                            .font(.subheadline.weight(.semibold))
+                        Text("与远程监控联动的驻车哨兵提醒配置")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: pedestrianAlertExpanded) { expanded in
+                if expanded && store.pedestrianAlert == nil && !store.isLoadingPedestrianAlert {
+                    store.refreshPedestrianAlert()
+                }
+            }
+        }
     }
 }
 

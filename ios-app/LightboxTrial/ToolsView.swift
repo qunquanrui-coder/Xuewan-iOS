@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct ToolsView: View {
     @ObservedObject var store: AppSessionStore
     var onNavigate: ((AppDestination) -> Void)? = nil
+    @AppStorage("app_appearance_mode") private var appearanceMode: Int = 0
     @State private var pickingAPK = false
     @State private var inspectingAPK = false
     @State private var apkError: String?
@@ -18,6 +19,19 @@ struct ToolsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("主题模式", selection: $appearanceMode) {
+                        Text("跟随系统").tag(0)
+                        Text("深邃极光").tag(1)
+                        Text("纯净浅色").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("外观主题")
+                } footer: {
+                    Text("推荐使用「深邃极光」模式，呈现领驭 900 极光暗夜座舱视觉；切换后立即全局生效。")
+                }
+
                 Section("实时诊断日志") {
                     NavigationLink {
                         DiagnosticsView(store: store)

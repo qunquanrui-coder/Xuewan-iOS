@@ -96,6 +96,9 @@ final class AppSessionStore: ObservableObject {
     @Published var dashcamDownloadingId: String?
     @Published var dashcamDownloadProgress: Double = 0
     @Published var dashcamDownloadStatus: String?
+    @Published var dashcamBatchTotal: Int = 0
+    @Published var dashcamBatchCompleted: Int = 0
+    @Published var dashcamSavedRevision: Int = 0
 
     // Phase 2: Vehicle Binding & Remote Hub state
     @Published var boundVehicle: BoundVehicle?
@@ -905,55 +908,111 @@ final class AppSessionStore: ObservableObject {
     }
 
     func isDashcamVideoSaved(_ video: DashcamVideoItem) -> Bool {
+        _ = dashcamSavedRevision
         guard let endpoint = dashcamEndpoint else { return false }
         return DashcamClient.shared.isVideoSaved(endpoint: endpoint, video: video)
     }
 
+    func dashcamPartialBytes(for video: DashcamVideoItem) -> Int64 {
+        _ = dashcamSavedRevision
+        guard let endpoint = dashcamEndpoint else { return 0 }
+        return DashcamClient.shared.partialBytesDownloaded(endpoint: endpoint, video: video)
+    }
+
     func downloadDashcamVideo(_ video: DashcamVideoItem) {
-        guard let endpoint = dashcamEndpoint, dashcamDownloadingId == nil else { return }
-        dashcamDownloadingId = video.id
-        dashcamDownloadProgress = 0
-        dashcamDownloadStatus = "正在下载 \(video.name)…"
+        downloadDashcamBatch([video])
+    }
+
+    func downloadDashcamBatch(_ videos: [DashcamVideoItem]) {
+        guard let endpoint = dashcamEndpoint, dashcamDownloadingId == nil, !videos.isEmpty else { return }
+        dashcamBatchTotal = videos.count
+        dashcamBatchCompleted = 0
+        dashcamError = nil
         UIApplication.shared.isIdleTimerDisabled = true
-        appendLog("开始下载记录仪视频到系统相册：\(video.name)")
+        if videos.count == 1 {
+            appendLog("开始下载记录仪视频到系统相册（支持 Range 断点续传）：\(videos[0].name)")
+        } else {
+            appendLog("开始批量下载 \(videos.count) 个记录仪视频到系统相册（支持 Range 断点续传）…")
+        }
 
         dashcamDownloadTask = Task {
+            var succeededCount = 0
+            var failedMessages: [String] = []
             defer {
                 dashcamDownloadingId = nil
                 dashcamDownloadTask = nil
+                dashcamBatchTotal = 0
+                dashcamBatchCompleted = 0
+                dashcamSavedRevision += 1
                 if !isInstalling && downloadingKind == nil {
                     UIApplication.shared.isIdleTimerDisabled = false
                 }
             }
-            do {
-                try await DashcamClient.shared.downloadAndSaveToPhotos(endpoint: endpoint, video: video) { [weak self] written, total in
-                    Task { @MainActor in
-                        guard let self, total > 0 else { return }
-                        self.dashcamDownloadProgress = Double(written) / Double(total)
-                        self.dashcamDownloadStatus = String(
-                            format: "正在下载 %@：%.1f%%（%@ / %@）",
-                            video.name,
-                            self.dashcamDownloadProgress * 100,
-                            ByteCountFormatter.string(fromByteCount: written, countStyle: .file),
-                            ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-                        )
+
+            for (index, video) in videos.enumerated() {
+                if Task.isCancelled { break }
+                dashcamDownloadingId = video.id
+                dashcamDownloadProgress = 0
+                let prefix = videos.count > 1 ? "[\(index + 1)/\(videos.count)] " : ""
+                dashcamDownloadStatus = "\(prefix)正在连接 \(video.name)…"
+
+                do {
+                    try await DashcamClient.shared.downloadAndSaveToPhotos(endpoint: endpoint, video: video) { [weak self] written, total, resumedOffset in
+                        Task { @MainActor in
+                            guard let self, total > 0 else { return }
+                            self.dashcamDownloadProgress = min(1.0, Double(written) / Double(total))
+                            let resumeTag = resumedOffset > 0
+                                ? "（续传自 \(ByteCountFormatter.string(fromByteCount: resumedOffset, countStyle: .file))）"
+                                : ""
+                            self.dashcamDownloadStatus = String(
+                                format: "%@%@%@：%.1f%%（%@ / %@）",
+                                prefix,
+                                video.name,
+                                resumeTag,
+                                self.dashcamDownloadProgress * 100,
+                                ByteCountFormatter.string(fromByteCount: written, countStyle: .file),
+                                ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                            )
+                        }
+                    }
+                    succeededCount += 1
+                    dashcamBatchCompleted = succeededCount
+                    dashcamDownloadProgress = 1.0
+                    dashcamSavedRevision += 1
+                    appendLog("行车记录仪视频已保存到系统相册：\(video.name)")
+                } catch is CancellationError {
+                    if self.dashcamEndpoint == endpoint {
+                        if videos.count > 1 {
+                            self.dashcamStatus = "已取消批量下载（已完成 \(succeededCount)/\(videos.count) 个，未完成录像已保留断点缓存）。"
+                        } else {
+                            self.dashcamStatus = "已暂停下载，下次点击将自动从断点继续传输。"
+                        }
+                    }
+                    self.appendLog("已暂停/取消下载记录仪视频（断点缓存已保留）：\(video.name)")
+                    return
+                } catch {
+                    failedMessages.append("\(video.name)：\(error.localizedDescription)")
+                    appendLog("记录仪视频保存失败（\(video.name)）：\(error.localizedDescription)", isError: true)
+                    if videos.count == 1 {
+                        if self.dashcamEndpoint == endpoint {
+                            self.dashcamError = error.localizedDescription
+                            self.dashcamStatus = "下载或保存失败：\(error.localizedDescription)"
+                        }
+                        return
                     }
                 }
-                self.dashcamDownloadProgress = 1.0
-                self.dashcamStatus = "「\(video.name)」已保存到 iPhone 系统相册。"
+            }
+
+            guard self.dashcamEndpoint == endpoint else { return }
+            if videos.count == 1 && succeededCount == 1 {
+                self.dashcamStatus = "「\(videos[0].name)」已保存到 iPhone 系统相册。"
                 self.dashcamError = nil
-                self.appendLog("行车记录仪视频已保存到系统相册：\(video.name)")
-            } catch is CancellationError {
-                if self.dashcamEndpoint == endpoint {
-                    self.dashcamStatus = "已取消视频下载。"
-                }
-                self.appendLog("已取消下载记录仪视频：\(video.name)")
-            } catch {
-                if self.dashcamEndpoint == endpoint {
-                    self.dashcamError = error.localizedDescription
-                    self.dashcamStatus = "下载或保存失败：\(error.localizedDescription)"
-                }
-                self.appendLog("记录仪视频保存失败：\(error.localizedDescription)", isError: true)
+            } else if failedMessages.isEmpty {
+                self.dashcamStatus = "批量保存完成：共 \(succeededCount) 个录像已存入 iPhone 系统相册。"
+                self.dashcamError = nil
+            } else {
+                self.dashcamError = failedMessages.first
+                self.dashcamStatus = "批量下载结束：成功 \(succeededCount)/\(videos.count)，失败 \(failedMessages.count) 个（支持断点续传重试）。"
             }
         }
     }

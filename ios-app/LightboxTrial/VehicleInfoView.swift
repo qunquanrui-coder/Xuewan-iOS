@@ -1,17 +1,21 @@
 import Charts
+import Photos
 import SwiftUI
 import UIKit
 
 struct VehicleInfoView: View {
     @ObservedObject var store: AppSessionStore
     @ObservedObject var control: VehicleControlClient
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var searchText = ""
     @State private var autoRefreshEnabled = false
     @State private var showEngineeringSection = false
     @State private var copiedRawHint = false
     @State private var showThresholdSheet = false
+    @State private var showPosterSheet = false
     @State private var selectedTrendTab = 0
+    @State private var scrubbedDay: String? = nil
 
     private static let timeFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -58,126 +62,108 @@ struct VehicleInfoView: View {
         )
     }
 
+    private var heroGridColumns: [GridItem] {
+        if horizontalSizeClass == .regular {
+            return Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+        }
+        return [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    }
+
     var body: some View {
-        List {
-            if let vehicle = store.boundVehicle {
-                statusHeaderSection(vehicle: vehicle)
+        ScrollView {
+            VStack(spacing: 16) {
+                if let vehicle = store.boundVehicle {
+                    statusHeaderCard(vehicle: vehicle)
 
-                if !control.vehicleTelemetry.isEmpty {
-                    if !isSearching {
-                        if !activeAlerts.isEmpty {
-                            activeAlertsSection(alerts: activeAlerts)
-                        }
+                    if !control.vehicleTelemetry.isEmpty {
+                        if !isSearching {
+                            if !activeAlerts.isEmpty {
+                                activeAlertsCard(alerts: activeAlerts)
+                            }
 
-                        flagshipEnergyBannerSection(
-                            snapshot: control.vehicleTelemetry,
-                            metrics: control.telemetryMetrics
-                        )
-
-                        heroHighlightsSection(
-                            snapshot: control.vehicleTelemetry,
-                            metrics: control.telemetryMetrics
-                        )
-
-                        if control.vehicleTelemetry.tires.contains(where: \.hasData) {
-                            tirePressureSection(
-                                tires: control.vehicleTelemetry.tires,
+                            flagshipEnergyBannerSection(
+                                snapshot: control.vehicleTelemetry,
                                 metrics: control.telemetryMetrics
                             )
-                        }
 
-                        if let share = control.telemetryMetrics.powertrainShare {
-                            powertrainShareSection(share: share)
-                        }
+                            heroHighlightsCard(
+                                snapshot: control.vehicleTelemetry,
+                                metrics: control.telemetryMetrics
+                            )
 
-                        if !control.telemetryHistory.isEmpty {
-                            telemetryTrendsSection(records: control.telemetryHistory)
-                        }
-                    }
-
-                    ForEach(displayedPrimarySections) { section in
-                        Section {
-                            ForEach(section.metrics) { metric in
-                                metricRow(metric)
+                            if control.vehicleTelemetry.tires.contains(where: \.hasData) {
+                                tirePressureCard(
+                                    tires: control.vehicleTelemetry.tires,
+                                    metrics: control.telemetryMetrics
+                                )
                             }
-                        } header: {
-                            Label(section.title, systemImage: section.systemImage)
-                        }
-                    }
 
-                    if !isSearching && (!control.vehicleTelemetry.engineeringSections.isEmpty || !control.vehicleState.isEmpty) {
-                        Section {
-                            DisclosureGroup(
-                                "更多专业 / 工程参数（\(engineeringMetricCount) 项）",
-                                isExpanded: $showEngineeringSection
-                            ) {
-                                ForEach(control.vehicleTelemetry.engineeringSections) { section in
-                                    Text(section.title)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.teal)
-                                        .padding(.top, 6)
-                                    ForEach(section.metrics) { metric in
-                                        metricRow(metric)
-                                    }
-                                }
-
-                                if !control.vehicleState.isEmpty {
-                                    Button {
-                                        UIPasteboard.general.string = control.formattedRawTelemetryForDebug
-                                        copiedRawHint = true
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    } label: {
-                                        Label(
-                                            copiedRawHint ? "已复制原始车况字段（可直接粘贴反馈）" : "复制原始车况字段（排障用）",
-                                            systemImage: copiedRawHint ? "checkmark.circle.fill" : "doc.on.doc"
-                                        )
-                                        .font(.caption)
-                                    }
-                                    .padding(.top, 6)
-                                }
+                            if let share = control.telemetryMetrics.powertrainShare {
+                                powertrainShareCard(share: share)
                             }
-                            .font(.subheadline)
+
+                            if !control.telemetryHistory.isEmpty {
+                                telemetryTrendsCard(records: control.telemetryHistory)
+                            }
                         }
+
+                        ForEach(displayedPrimarySections) { section in
+                            primaryMetricsCard(section)
+                        }
+
+                        if !isSearching && (!control.vehicleTelemetry.engineeringSections.isEmpty || !control.vehicleState.isEmpty) {
+                            engineeringParametersCard
+                        }
+                    } else {
+                        waitingTelemetryCard
                     }
                 } else {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(control.phase.isReady
-                                 ? "车控通道已连上，正在等待车机回报电量、续航、油量、里程与胎压等实时数据…"
-                                 : "点击上方「连接并读取车辆信息」或下拉刷新即可获取电量、纯电/综合续航、剩余油量、累计里程、四轮胎压与空调状态。")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            } else {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("尚未绑定车辆", systemImage: "car.badge.gearshape")
-                            .font(.headline)
-                        Text("请先在「首页」扫描车机 LIGHTBOX MAX 中的绑定二维码，绑定后即可远程查看车辆续航、油量、里程、电量与胎压状态。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 8)
+                    unboundVehicleCard
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 28)
         }
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("车辆信息")
         .searchable(text: $searchText, prompt: "搜索指标，如 续航、油量、里程、胎压")
         .toolbar {
+            if store.boundVehicle != nil && !control.vehicleTelemetry.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showPosterSheet = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(.teal)
+                    }
+                    .accessibilityLabel("生成车况分享海报")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showThresholdSheet = true
                 } label: {
-                    Label("提醒阈值", systemImage: activeAlerts.isEmpty ? "bell.badge" : "bell.badge.fill")
+                    Image(systemName: activeAlerts.isEmpty ? "bell.badge" : "bell.badge.fill")
                         .foregroundStyle(activeAlerts.isEmpty ? Color.teal : Color.orange)
                 }
+                .accessibilityLabel("提醒阈值")
             }
         }
         .sheet(isPresented: $showThresholdSheet) {
             VehicleAlertThresholdSheet(thresholds: $control.alertThresholds)
+        }
+        .sheet(isPresented: $showPosterSheet) {
+            if let vehicle = store.boundVehicle {
+                VehiclePosterPreviewSheet(
+                    vehicleName: vehicle.vehicleName,
+                    snapshot: control.vehicleTelemetry,
+                    metrics: control.telemetryMetrics,
+                    thresholds: control.alertThresholds,
+                    updatedAt: control.lastVehicleInfoUpdatedAt ?? Date()
+                )
+            }
         }
         .refreshable {
             guard let vehicle = store.boundVehicle else { return }
@@ -188,6 +174,9 @@ struct VehicleInfoView: View {
                 store.connectVehicleControl()
             }
             try? await Task.sleep(nanoseconds: 600_000_000)
+        }
+        .onChange(of: selectedTrendTab) { _ in
+            scrubbedDay = nil
         }
         .onAppear {
             copiedRawHint = false
@@ -215,32 +204,28 @@ struct VehicleInfoView: View {
         }
     }
 
-    private func metricRow(_ metric: VehicleTelemetryMetric) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(metric.label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(metric.value)
-                .font(.subheadline.monospacedDigit().weight(.medium))
-                .multilineTextAlignment(.trailing)
-        }
-    }
+    // MARK: - Header & Refresh Controls Card
 
-    // MARK: - Header & Refresh Controls
-
-    private func statusHeaderSection(vehicle: BoundVehicle) -> some View {
-        Section {
+    private func statusHeaderCard(vehicle: BoundVehicle) -> some View {
+        let isMatchedReady = control.phase.isReady && control.connectedBindingId == vehicle.bindingId
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Circle()
-                    .fill(phaseColor)
-                    .frame(width: 11, height: 11)
+                AuroraIconBadge(
+                    systemImage: "gauge.with.dots.needle.67percent",
+                    colors: isMatchedReady ? [AuroraPalette.emerald, AuroraPalette.cyan] : [AuroraPalette.cyan, AuroraPalette.electricBlue],
+                    size: 42,
+                    cornerRadius: 12
+                )
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(vehicle.vehicleName) · \(control.phase.title)")
-                        .font(.headline)
+                    HStack(spacing: 6) {
+                        Text(vehicle.vehicleName)
+                            .font(.headline.weight(.bold))
+                        AuroraStatusPill(text: control.phase.title, tint: phaseColor)
+                    }
                     Text(control.statusDetail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     if let updated = control.lastVehicleInfoUpdatedAt {
                         HStack(spacing: 6) {
                             Text("最近同步：\(Self.timeFormatter.string(from: updated))（\(Self.relativeFormatter.localizedString(for: updated, relativeTo: Date()))）")
@@ -266,7 +251,6 @@ struct VehicleInfoView: View {
                     .foregroundStyle(control.lastFeedbackIsError ? Color.red : Color.teal)
             }
 
-            let isMatchedReady = control.phase.isReady && control.connectedBindingId == vehicle.bindingId
             HStack(spacing: 10) {
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -280,15 +264,19 @@ struct VehicleInfoView: View {
                         if control.pendingCommandLabel != nil || control.phase == .connecting {
                             ProgressView()
                                 .tint(.white)
+                                .controlSize(.small)
                         } else {
                             Image(systemName: "arrow.clockwise")
                         }
-                        Text(isMatchedReady ? "刷新车辆信息" : "连接并读取车辆信息")
+                        Text(isMatchedReady ? "刷新实时车况" : "连接并读取车况")
                     }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(AuroraPalette.buttonGradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.teal)
+                .buttonStyle(.plain)
                 .disabled(control.pendingCommandLabel != nil)
 
                 if control.phase != .idle {
@@ -296,24 +284,37 @@ struct VehicleInfoView: View {
                         control.disconnect()
                     } label: {
                         Text("断开")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
                     }
                     .buttonStyle(.bordered)
                 }
             }
 
-            Toggle("页面打开时每 15 秒自动刷新车况", isOn: $autoRefreshEnabled)
+            Toggle("页面打开时每 15 秒自动同步车况", isOn: $autoRefreshEnabled)
                 .font(.caption)
-        } header: {
-            Text("实时车辆状态")
-        } footer: {
-            Text("支持下拉刷新。点击右上角铃铛可自定义胎压、12V 电瓶与低续航提醒阈值。")
+                .tint(.teal)
         }
+        .padding(16)
+        .auroraCard(cornerRadius: 18, accent: AuroraPalette.cyan)
     }
 
-    // MARK: - Custom Threshold Alerts Banner
+    // MARK: - Custom Threshold Alerts Card
 
-    private func activeAlertsSection(alerts: [VehicleTelemetryAlertItem]) -> some View {
-        Section {
+    private func activeAlertsCard(alerts: [VehicleTelemetryAlertItem]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("车况异常提醒（\(alerts.count)）", systemImage: "bell.badge.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.orange)
+                Spacer()
+                Button("调整阈值") {
+                    showThresholdSheet = true
+                }
+                .font(.caption2.weight(.semibold))
+            }
+
             ForEach(alerts) { alert in
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: alert.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
@@ -328,87 +329,81 @@ struct VehicleInfoView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 0)
                 }
-                .padding(.vertical, 2)
+                .padding(10)
+                .background(
+                    (alert.severity == .critical ? Color.red : Color.orange).opacity(0.09),
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
             }
-        } header: {
-            Label("车况提醒（\(alerts.count)）", systemImage: "bell.badge.fill")
-                .foregroundStyle(.orange)
         }
+        .padding(15)
+        .auroraCard(cornerRadius: 18, accent: .orange)
     }
 
     // MARK: - Flagship Dual-Segment EV + Fuel Energy Banner
 
+    @ViewBuilder
     private func flagshipEnergyBannerSection(
         snapshot: VehicleTelemetrySnapshot,
         metrics: VehicleTelemetryNumericMetrics
     ) -> some View {
         let hasEnergyBanner = metrics.totalRangeKm != nil || metrics.evRangeKm != nil || metrics.batterySocPct != nil || metrics.fuelPct != nil
-        return Group {
-            if hasEnergyBanner {
-                Section {
-                    VehicleDualEnergyCard(snapshot: snapshot, metrics: metrics, thresholds: control.alertThresholds)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                        .listRowBackground(Color.clear)
-                }
-            }
+        if hasEnergyBanner {
+            VehicleDualEnergyCard(snapshot: snapshot, metrics: metrics, thresholds: control.alertThresholds)
         }
     }
 
     // MARK: - Hero KPI Grid
 
-    private func heroHighlightsSection(
+    @ViewBuilder
+    private func heroHighlightsCard(
         snapshot: VehicleTelemetrySnapshot,
         metrics: VehicleTelemetryNumericMetrics
     ) -> some View {
         let cards = buildHeroCards(snapshot, metrics: metrics)
-        return Group {
-            if !cards.isEmpty {
-                Section("核心车况速览") {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(cards) { card in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: card.icon)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(card.isAlert ? Color.orange : card.accent)
-                                    Text(card.title)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Spacer(minLength: 0)
-                                    if card.isAlert {
-                                        Image(systemName: "exclamationmark.circle.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(.orange)
-                                    }
+        if !cards.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("核心车况速览")
+                    .font(.subheadline.weight(.bold))
+                    .padding(.horizontal, 4)
+
+                LazyVGrid(columns: heroGridColumns, spacing: 10) {
+                    ForEach(cards) { card in
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 5) {
+                                Image(systemName: card.icon)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(card.isAlert ? Color.orange : card.accent)
+                                Text(card.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                if card.isAlert {
+                                    Image(systemName: "exclamationmark.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
                                 }
-                                Text(card.value)
-                                    .font(.system(.headline, design: .rounded).monospacedDigit().weight(.bold))
-                                    .foregroundStyle(card.isAlert ? Color.orange : Color.primary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(
-                                card.isAlert ? Color.orange.opacity(0.10) : Color(.tertiarySystemGroupedBackground),
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(card.isAlert ? Color.orange.opacity(0.45) : Color.primary.opacity(0.05), lineWidth: 1)
-                            )
+                            Text(card.value)
+                                .font(.system(.headline, design: .rounded).monospacedDigit().weight(.bold))
+                                .foregroundStyle(card.isAlert ? Color.orange : Color.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(13)
+                        .auroraCard(cornerRadius: 15, accent: card.isAlert ? .orange : card.accent)
                     }
-                    .padding(.vertical, 4)
                 }
             }
         }
     }
 
-    // MARK: - Four-Wheel Visual Car Diagram
+    // MARK: - Four-Wheel Visual Car Diagram Card
 
-    private func tirePressureSection(
+    private func tirePressureCard(
         tires: [VehicleTireReading],
         metrics: VehicleTelemetryNumericMetrics
     ) -> some View {
@@ -422,31 +417,39 @@ struct VehicleInfoView: View {
         let rlSev = control.alertThresholds.tireSeverity(pressureBar: metrics.tirePressuresBar["rl"], rawStatus: rl?.status)
         let rrSev = control.alertThresholds.tireSeverity(pressureBar: metrics.tirePressuresBar["rr"], rawStatus: rr?.status)
 
-        return Section("四轮胎压与胎温") {
-            VStack(spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    VStack(spacing: 14) {
-                        if let fl { tireCalloutCard(fl, severity: flSev, align: .leading) }
-                        if let rl { tireCalloutCard(rl, severity: rlSev, align: .leading) }
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    Lynk900TopDownSilhouette(
-                        flSeverity: flSev,
-                        frSeverity: frSev,
-                        rlSeverity: rlSev,
-                        rrSeverity: rrSev
-                    )
-
-                    VStack(spacing: 14) {
-                        if let fr { tireCalloutCard(fr, severity: frSev, align: .trailing) }
-                        if let rr { tireCalloutCard(rr, severity: rrSev, align: .trailing) }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("四轮胎压与胎温", systemImage: "car.top.radiowaves.rear.left.and.rear.right")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                Text(String(format: "安全 %.1f~%.1f bar", control.alertThresholds.minTirePressureBar, control.alertThresholds.maxTirePressureBar))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 6)
+
+            HStack(alignment: .center, spacing: 10) {
+                VStack(spacing: 14) {
+                    if let fl { tireCalloutCard(fl, severity: flSev, align: .leading) }
+                    if let rl { tireCalloutCard(rl, severity: rlSev, align: .leading) }
+                }
+                .frame(maxWidth: .infinity)
+
+                Lynk900TopDownSilhouette(
+                    flSeverity: flSev,
+                    frSeverity: frSev,
+                    rlSeverity: rlSev,
+                    rrSeverity: rrSev
+                )
+
+                VStack(spacing: 14) {
+                    if let fr { tireCalloutCard(fr, severity: frSev, align: .trailing) }
+                    if let rr { tireCalloutCard(rr, severity: rrSev, align: .trailing) }
+                }
+                .frame(maxWidth: .infinity)
+            }
         }
+        .padding(16)
+        .auroraCard(cornerRadius: 18, accent: AuroraPalette.cyan)
     }
 
     private func tireCalloutCard(
@@ -495,169 +498,322 @@ struct VehicleInfoView: View {
 
     // MARK: - EV vs Engine Mileage Share Card
 
-    private func powertrainShareSection(share: VehiclePowertrainShare) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("纯电出行占比")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(share.evPercentText)
-                            .font(.system(.title2, design: .rounded).monospacedDigit().weight(.bold))
-                            .foregroundStyle(.teal)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("燃油占比 \(share.enginePercentText)")
-                            .font(.caption.monospacedDigit().weight(.medium))
-                            .foregroundStyle(.orange)
-                        Text(String(format: "合计 %.0f km", share.combinedKm))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                GeometryReader { geo in
-                    let totalW = max(1, geo.size.width)
-                    let evW = max(6, totalW * CGFloat(share.evRatio))
-                    HStack(spacing: 3) {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(LinearGradient(colors: [.teal, .cyan], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: min(totalW - 6, evW))
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(LinearGradient(colors: [.orange, .yellow], startPoint: .leading, endPoint: .trailing))
-                    }
-                }
-                .frame(height: 10)
-
-                HStack {
-                    Label(String(format: "纯电 %.0f km", share.evTotalKm), systemImage: "bolt.fill")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.teal)
-                    Spacer()
-                    Label(String(format: "燃油 %.0f km", share.engineTotalKm), systemImage: "fuelpump.fill")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding(.vertical, 4)
-        } header: {
+    private func powertrainShareCard(share: VehiclePowertrainShare) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             Label("油电出行分析", systemImage: "chart.pie.fill")
-        }
-    }
+                .font(.subheadline.weight(.bold))
 
-    // MARK: - Local Daily Trends (Swift Charts)
-
-    private func telemetryTrendsSection(records: [VehicleTelemetryDailyRecord]) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("趋势指标", selection: $selectedTrendTab) {
-                    Text("12V 健康").tag(0)
-                    Text("电芯压差").tag(1)
-                    Text("累计里程").tag(2)
-                }
-                .pickerStyle(.segmented)
-
-                trendChartContent(records: records)
-                    .frame(height: 165)
-
-                if records.count < 2 {
-                    Text("已自动记录今日车况快照（\(records.last?.day ?? "--")），后续每天同步将自动绘制多日健康趋势折线。")
-                        .font(.caption2)
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("纯电出行占比")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                } else {
-                    Text("已本地归档 \(records.count) 天记录（\(records.first?.day ?? "") ~ \(records.last?.day ?? "")），仅保存在本机，不上传云端。")
-                        .font(.caption2)
+                    Text(share.evPercentText)
+                        .font(.system(.title2, design: .rounded).monospacedDigit().weight(.bold))
+                        .foregroundStyle(.teal)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("燃油占比 \(share.enginePercentText)")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.orange)
+                    Text(String(format: "合计 %.0f km", share.combinedKm))
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, 4)
-        } header: {
-            Label("车况长期趋势", systemImage: "chart.xyaxis.line")
+
+            GeometryReader { geo in
+                let totalW = max(1, geo.size.width)
+                let evW = max(6, totalW * CGFloat(share.evRatio))
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(AuroraPalette.evGradient)
+                        .frame(width: min(totalW - 6, evW))
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(AuroraPalette.fuelGradient)
+                }
+            }
+            .frame(height: 10)
+
+            HStack {
+                Label(String(format: "纯电 %.0f km", share.evTotalKm), systemImage: "bolt.fill")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.teal)
+                Spacer()
+                Label(String(format: "燃油 %.0f km", share.engineTotalKm), systemImage: "fuelpump.fill")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.orange)
+            }
         }
+        .padding(16)
+        .auroraCard(cornerRadius: 18, accent: AuroraPalette.emerald)
     }
 
-    @ViewBuilder
-    private func trendChartContent(records: [VehicleTelemetryDailyRecord]) -> some View {
+    // MARK: - Interactive Touch-Scrubbing Swift Charts Card
+
+    private struct TrendChartPoint: Identifiable {
+        var id: String { day }
+        let day: String
+        let val: Double
+    }
+
+    private func currentTrendSeries(records: [VehicleTelemetryDailyRecord]) -> (points: [TrendChartPoint], unit: String, title: String, tint: Color, isBar: Bool, emptyMessage: String) {
         let slice = Array(records.suffix(30))
-        if selectedTrendTab == 0 {
-            let points = slice.compactMap { rec -> (day: String, val: Double)? in
+        switch selectedTrendTab {
+        case 0:
+            let pts = slice.compactMap { rec -> TrendChartPoint? in
                 guard let v = rec.lowVoltageSohPct else { return nil }
-                return (shortDay(rec.day), v)
+                return TrendChartPoint(day: shortDay(rec.day), val: v)
             }
-            if points.isEmpty {
-                emptyChartPlaceholder("暂未采集到 12V 小电瓶健康度数据")
-            } else {
-                Chart(points, id: \.day) { item in
-                    AreaMark(
-                        x: .value("日期", item.day),
-                        y: .value("健康度", item.val)
-                    )
-                    .foregroundStyle(LinearGradient(colors: [.green.opacity(0.28), .clear], startPoint: .top, endPoint: .bottom))
-                    LineMark(
-                        x: .value("日期", item.day),
-                        y: .value("健康度", item.val)
-                    )
-                    .foregroundStyle(.green)
-                    .interpolationMethod(.catmullRom)
-                    PointMark(
-                        x: .value("日期", item.day),
-                        y: .value("健康度", item.val)
-                    )
-                    .foregroundStyle(.green)
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .chartYAxisLabel("%")
-            }
-        } else if selectedTrendTab == 1 {
-            let points = slice.compactMap { rec -> (day: String, val: Double)? in
+            return (pts, "%", "12V 健康度", AuroraPalette.emerald, false, "暂未采集到 12V 小电瓶健康度数据")
+        case 1:
+            let pts = slice.compactMap { rec -> TrendChartPoint? in
                 guard let v = rec.cellDeltaMv else { return nil }
-                return (shortDay(rec.day), v)
+                return TrendChartPoint(day: shortDay(rec.day), val: v)
             }
-            if points.isEmpty {
-                emptyChartPlaceholder("暂未采集到高压电芯压差数据")
-            } else {
-                Chart(points, id: \.day) { item in
-                    AreaMark(
-                        x: .value("日期", item.day),
-                        y: .value("压差", item.val)
-                    )
-                    .foregroundStyle(LinearGradient(colors: [.teal.opacity(0.28), .clear], startPoint: .top, endPoint: .bottom))
-                    LineMark(
-                        x: .value("日期", item.day),
-                        y: .value("压差", item.val)
-                    )
-                    .foregroundStyle(.teal)
-                    .interpolationMethod(.catmullRom)
-                    PointMark(
-                        x: .value("日期", item.day),
-                        y: .value("压差", item.val)
-                    )
-                    .foregroundStyle(.teal)
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .chartYAxisLabel("mV")
-            }
-        } else {
-            let points = slice.compactMap { rec -> (day: String, val: Double)? in
+            return (pts, "mV", "电芯压差", AuroraPalette.cyan, false, "暂未采集到高压电芯压差数据")
+        case 2:
+            let deltas = VehicleTelemetryHistoryStore.dailyMileageDeltas(from: slice)
+            let pts = deltas.map { TrendChartPoint(day: shortDay($0.day), val: $0.deltaKm) }
+            return (pts, "km", "单日行驶", AuroraPalette.electricBlue, true, "至少需要连续 2 天里程快照即可自动计算每日行驶里程")
+        default:
+            let pts = slice.compactMap { rec -> TrendChartPoint? in
                 guard let v = rec.odometerKm else { return nil }
-                return (shortDay(rec.day), v)
+                return TrendChartPoint(day: shortDay(rec.day), val: v)
             }
-            if points.isEmpty {
-                emptyChartPlaceholder("暂未采集到累计里程数据")
-            } else {
-                Chart(points, id: \.day) { item in
-                    BarMark(
-                        x: .value("日期", item.day),
-                        y: .value("里程", item.val)
-                    )
-                    .foregroundStyle(LinearGradient(colors: [.indigo, .teal], startPoint: .bottom, endPoint: .top))
-                    .cornerRadius(4)
+            return (pts, "km", "累计里程", AuroraPalette.violet, true, "暂未采集到累计里程数据")
+        }
+    }
+
+    private func telemetryTrendsCard(records: [VehicleTelemetryDailyRecord]) -> some View {
+        let series = currentTrendSeries(records: records)
+        let activePoint = scrubbedDay.flatMap { d in series.points.first(where: { $0.day == d }) }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("车况长期趋势", systemImage: "chart.xyaxis.line")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                if let pt = activePoint {
+                    Text("\(pt.day) · \(formatChartValue(pt.val, unit: series.unit))")
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(series.tint, in: Capsule())
+                } else {
+                    Text("按住图表拖动查看读数")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .chartYAxisLabel("km")
             }
+
+            Picker("趋势指标", selection: $selectedTrendTab) {
+                Text("12V 健康").tag(0)
+                Text("电芯压差").tag(1)
+                Text("每日里程").tag(2)
+                Text("累计里程").tag(3)
+            }
+            .pickerStyle(.segmented)
+
+            if series.points.isEmpty {
+                emptyChartPlaceholder(series.emptyMessage)
+                    .frame(height: 165)
+            } else {
+                Chart(series.points) { item in
+                    if series.isBar {
+                        BarMark(
+                            x: .value("日期", item.day),
+                            y: .value(series.title, item.val)
+                        )
+                        .foregroundStyle(
+                            scrubbedDay == nil || scrubbedDay == item.day
+                                ? AnyShapeStyle(LinearGradient(colors: [series.tint.opacity(0.75), series.tint], startPoint: .bottom, endPoint: .top))
+                                : AnyShapeStyle(series.tint.opacity(0.28))
+                        )
+                        .cornerRadius(4)
+                    } else {
+                        AreaMark(
+                            x: .value("日期", item.day),
+                            y: .value(series.title, item.val)
+                        )
+                        .foregroundStyle(LinearGradient(colors: [series.tint.opacity(0.30), .clear], startPoint: .top, endPoint: .bottom))
+
+                        LineMark(
+                            x: .value("日期", item.day),
+                            y: .value(series.title, item.val)
+                        )
+                        .foregroundStyle(series.tint)
+                        .lineStyle(StrokeStyle(lineWidth: 2.2))
+                        .interpolationMethod(.catmullRom)
+
+                        PointMark(
+                            x: .value("日期", item.day),
+                            y: .value(series.title, item.val)
+                        )
+                        .foregroundStyle(scrubbedDay == item.day ? .white : series.tint)
+                        .symbolSize(scrubbedDay == item.day ? 64 : 28)
+                    }
+
+                    if let active = activePoint, active.day == item.day {
+                        RuleMark(x: .value("日期", active.day))
+                            .foregroundStyle(series.tint.opacity(0.55))
+                            .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    }
+                }
+                .chartYScale(domain: .automatic(includesZero: series.isBar && selectedTrendTab == 2))
+                .chartYAxisLabel(series.unit)
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        Rectangle()
+                            .fill(.clear)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        let plotFrame = geo[proxy.plotAreaFrame]
+                                        let relX = value.location.x - plotFrame.origin.x
+                                        guard relX >= 0, relX <= plotFrame.width else { return }
+                                        if let day: String = proxy.value(atX: relX) {
+                                            if scrubbedDay != day {
+                                                scrubbedDay = day
+                                                UISelectionFeedbackGenerator().selectionChanged()
+                                            }
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        scrubbedDay = nil
+                                    }
+                            )
+                    }
+                }
+                .frame(height: 175)
+            }
+
+            if records.count < 2 {
+                Text("已自动记录今日车况快照（\(records.last?.day ?? "--")），后续每天同步将自动绘制多日趋势曲线与每日行驶柱状图。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("已本地归档 \(records.count) 天记录（\(records.first?.day ?? "") ~ \(records.last?.day ?? "")），仅保存在本机，不上传云端。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .auroraCard(cornerRadius: 18, accent: series.tint)
+    }
+
+    private func formatChartValue(_ value: Double, unit: String) -> String {
+        if abs(value.rounded() - value) < 0.05 {
+            return String(format: "%.0f %@", value, unit)
+        }
+        return String(format: "%.1f %@", value, unit)
+    }
+
+    // MARK: - Primary Metrics & Engineering Cards
+
+    private func primaryMetricsCard(_ section: VehicleTelemetrySection) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(section.title, systemImage: section.systemImage)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.teal)
+
+            ForEach(Array(section.metrics.enumerated()), id: \.element.id) { idx, metric in
+                metricRow(metric)
+                if idx < section.metrics.count - 1 {
+                    Divider().opacity(0.55)
+                }
+            }
+        }
+        .padding(16)
+        .auroraCard(cornerRadius: 18)
+    }
+
+    private var engineeringParametersCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DisclosureGroup(
+                "更多专业 / 工程参数（\(engineeringMetricCount) 项）",
+                isExpanded: $showEngineeringSection
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(control.vehicleTelemetry.engineeringSections) { section in
+                        Text(section.title)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.teal)
+                            .padding(.top, 8)
+                        ForEach(section.metrics) { metric in
+                            metricRow(metric)
+                        }
+                    }
+
+                    if !control.vehicleState.isEmpty {
+                        Button {
+                            UIPasteboard.general.string = control.formattedRawTelemetryForDebug
+                            copiedRawHint = true
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            Label(
+                                copiedRawHint ? "已复制原始车况字段（可直接粘贴反馈）" : "复制原始车况字段（排障用）",
+                                systemImage: copiedRawHint ? "checkmark.circle.fill" : "doc.on.doc"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.teal)
+                        .padding(.top, 6)
+                    }
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(16)
+        .auroraCard(cornerRadius: 18)
+    }
+
+    private var waitingTelemetryCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "waveform.path.ecg")
+                .font(.title)
+                .foregroundStyle(.teal)
+            Text(control.phase.isReady
+                 ? "车控通道已连上，正在等待车机回报电量、续航、油量、里程与胎压等实时数据…"
+                 : "点击上方「连接并读取车况」或下拉刷新即可获取电量、纯电/综合续航、剩余油量、累计里程、四轮胎压与空调状态。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .auroraCard()
+    }
+
+    private var unboundVehicleCard: some View {
+        VStack(spacing: 12) {
+            AuroraIconBadge(systemImage: "car.badge.gearshape", colors: [AuroraPalette.cyan, AuroraPalette.electricBlue], size: 50, cornerRadius: 15)
+            Text("尚未绑定车辆")
+                .font(.headline)
+            Text("请先在「首页」扫描车机 LIGHTBOX MAX 中的绑定二维码，绑定后即可远程查看车辆续航、油量、里程、电量与胎压状态。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .auroraCard()
+    }
+
+    private func metricRow(_ metric: VehicleTelemetryMetric) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(metric.label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(metric.value)
+                .font(.subheadline.monospacedDigit().weight(.medium))
+                .multilineTextAlignment(.trailing)
         }
     }
 
@@ -669,6 +825,7 @@ struct VehicleInfoView: View {
             Text(message)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -697,19 +854,19 @@ struct VehicleInfoView: View {
     ) -> [HeroMetricCard] {
         var list: [HeroMetricCard] = []
         if let v = s.odometerKm {
-            list.append(.init(id: "odo", title: "累计里程", value: v, icon: "speedometer", accent: .indigo, isAlert: false))
+            list.append(.init(id: "odo", title: "累计里程", value: v, icon: "speedometer", accent: AuroraPalette.violet, isAlert: false))
         }
         if let v = s.chargingState {
-            list.append(.init(id: "charge", title: "充电状态", value: v, icon: "bolt.fill", accent: .green, isAlert: false))
+            list.append(.init(id: "charge", title: "充电状态", value: v, icon: "bolt.fill", accent: AuroraPalette.emerald, isAlert: false))
         }
         if let v = s.gear {
             list.append(.init(id: "gear", title: "当前挡位", value: v, icon: "gearshape.2.fill", accent: .purple, isAlert: false))
         }
         if let v = s.driveMode {
-            list.append(.init(id: "drive_mode", title: "驾驶模式", value: v, icon: "steeringwheel", accent: .blue, isAlert: false))
+            list.append(.init(id: "drive_mode", title: "驾驶模式", value: v, icon: "steeringwheel", accent: AuroraPalette.electricBlue, isAlert: false))
         }
         if let v = s.cabinTemp {
-            list.append(.init(id: "cabin", title: "车内温度", value: v, icon: "thermometer.medium", accent: .cyan, isAlert: false))
+            list.append(.init(id: "cabin", title: "车内温度", value: v, icon: "thermometer.medium", accent: AuroraPalette.cyan, isAlert: false))
         }
         if let v = s.outsideTemp {
             list.append(.init(id: "outside", title: "车外温度", value: v, icon: "cloud.sun.fill", accent: .mint, isAlert: false))
@@ -723,7 +880,7 @@ struct VehicleInfoView: View {
                 title: "12V 小电瓶",
                 value: v,
                 icon: "battery.100",
-                accent: .yellow,
+                accent: AuroraPalette.amber,
                 isAlert: control.alertThresholds.isLowVoltageAlert(metrics.lowVoltageV)
             ))
         }
@@ -733,10 +890,264 @@ struct VehicleInfoView: View {
     private var phaseColor: Color {
         switch control.phase {
         case .idle: return .gray
-        case .connecting, .waitingCar: return .orange
-        case .ready: return .green
+        case .connecting, .waitingCar: return AuroraPalette.amber
+        case .ready: return AuroraPalette.emerald
         case .error: return .red
         }
+    }
+}
+
+// MARK: - 1-Tap Shareable Car Status Poster Sheet
+
+private struct VehiclePosterPreviewSheet: View {
+    let vehicleName: String
+    let snapshot: VehicleTelemetrySnapshot
+    let metrics: VehicleTelemetryNumericMetrics
+    let thresholds: VehicleAlertThresholds
+    let updatedAt: Date
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var renderedImage: UIImage?
+    @State private var shareFileURL: URL?
+    @State private var saveFeedback: String?
+    @State private var saveIsError = false
+    @State private var isSaving = false
+
+    private var posterView: some View {
+        VehicleSharePosterCard(
+            vehicleName: vehicleName,
+            snapshot: snapshot,
+            metrics: metrics,
+            thresholds: thresholds,
+            updatedAt: updatedAt
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    posterView
+                        .shadow(color: AuroraPalette.cyan.opacity(0.24), radius: 18, x: 0, y: 8)
+
+                    if let saveFeedback {
+                        Label(saveFeedback, systemImage: saveIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(saveIsError ? Color.red : Color.teal)
+                    }
+
+                    HStack(spacing: 12) {
+                        Button {
+                            savePosterToPhotos()
+                        } label: {
+                            Label(isSaving ? "保存中…" : "保存到相册", systemImage: "square.and.arrow.down")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(AuroraPalette.buttonGradient, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSaving || renderedImage == nil)
+
+                        if let url = shareFileURL {
+                            ShareLink(item: url, preview: SharePreview("\(vehicleName) 车况海报")) {
+                                Label("分享给车友", systemImage: "square.and.arrow.up")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .padding(20)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("车况分享海报")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear {
+                renderPosterImage()
+            }
+        }
+    }
+
+    @MainActor
+    private func renderPosterImage() {
+        let renderer = ImageRenderer(content: posterView.padding(14).background(Color(red: 0.02, green: 0.07, blue: 0.12)))
+        renderer.scale = 3.0
+        guard let uiImage = renderer.uiImage else { return }
+        renderedImage = uiImage
+        if let png = uiImage.pngData() {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LynkPulse-Status-\(Int(Date().timeIntervalSince1970)).png")
+            try? png.write(to: url, options: .atomic)
+            shareFileURL = url
+        }
+    }
+
+    private func savePosterToPhotos() {
+        guard let image = renderedImage, !isSaving else { return }
+        isSaving = true
+        saveFeedback = nil
+        Task {
+            defer { Task { @MainActor in self.isSaving = false } }
+            let status: PHAuthorizationStatus
+            let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+            if current != .notDetermined {
+                status = current
+            } else {
+                status = await withCheckedContinuation { cont in
+                    PHPhotoLibrary.requestAuthorization(for: .addOnly) { cont.resume(returning: $0) }
+                }
+            }
+            guard status == .authorized || status == .limited else {
+                await MainActor.run {
+                    saveIsError = true
+                    saveFeedback = "未获得相册写入权限，请在「设置 → 领驭 900 → 照片」中允许添加照片。"
+                }
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                await MainActor.run {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    saveIsError = false
+                    saveFeedback = "高清车况海报已保存到 iPhone 系统相册。"
+                }
+            } catch {
+                await MainActor.run {
+                    saveIsError = true
+                    saveFeedback = "保存失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
+
+private struct VehicleSharePosterCard: View {
+    let vehicleName: String
+    let snapshot: VehicleTelemetrySnapshot
+    let metrics: VehicleTelemetryNumericMetrics
+    let thresholds: VehicleAlertThresholds
+    let updatedAt: Date
+
+    private static let stampFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        return df
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("领驭 900 · LYNKPULSE")
+                        .font(.caption2.weight(.bold))
+                        .tracking(1.6)
+                        .foregroundStyle(AuroraPalette.cyan)
+                    Text(vehicleName)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+                Text(Self.stampFormatter.string(from: updatedAt))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.68))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+            }
+
+            VehicleDualEnergyCard(snapshot: snapshot, metrics: metrics, thresholds: thresholds)
+
+            // Key summary grid
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                posterStatTile("累计里程", snapshot.odometerKm ?? "--", icon: "speedometer", tint: AuroraPalette.cyan)
+                posterStatTile("纯电出行占比", metrics.powertrainShare?.evPercentText ?? (snapshot.chargingState ?? "--"), icon: "bolt.fill", tint: AuroraPalette.emerald)
+                posterStatTile("12V 小电瓶", snapshot.lowVoltageV ?? "--", icon: "battery.100", tint: AuroraPalette.amber)
+                posterStatTile("车内 / 车外温度", "\(snapshot.cabinTemp ?? "--") / \(snapshot.outsideTemp ?? "--")", icon: "thermometer.medium", tint: AuroraPalette.electricBlue)
+            }
+
+            if snapshot.tires.contains(where: \.hasData) {
+                HStack(spacing: 8) {
+                    ForEach(snapshot.tires) { tire in
+                        VStack(spacing: 3) {
+                            Text(tire.positionTitle)
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.62))
+                            Text(tire.pressure ?? "--")
+                                .font(.caption2.monospacedDigit().weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+            }
+
+            AuroraLightbarAccent()
+
+            HStack {
+                Text("本机实时直采 · 领驭 900 极光座舱")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer()
+                Text("v1.2.0")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(AuroraPalette.cyan.opacity(0.85))
+            }
+        }
+        .padding(20)
+        .frame(width: 348)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.03, green: 0.09, blue: 0.15),
+                    Color(red: 0.04, green: 0.15, blue: 0.22),
+                    Color(red: 0.04, green: 0.08, blue: 0.16)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(AuroraPalette.cyan.opacity(0.35), lineWidth: 1.2)
+        )
+    }
+
+    private func posterStatTile(_ title: String, _ value: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption2)
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+            Text(value)
+                .font(.system(.subheadline, design: .rounded).monospacedDigit().weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -933,7 +1344,6 @@ private struct Lynk900TopDownSilhouette: View {
                 .foregroundStyle(.secondary)
 
             ZStack {
-                // Four wheel indicators outside the body contour
                 VStack(spacing: 48) {
                     HStack(spacing: 62) {
                         wheelPill(flSeverity)
@@ -945,7 +1355,6 @@ private struct Lynk900TopDownSilhouette: View {
                     }
                 }
 
-                // SUV body contour
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .fill(
                         LinearGradient(
@@ -960,7 +1369,6 @@ private struct Lynk900TopDownSilhouette: View {
                     )
                     .frame(width: 68, height: 138)
 
-                // Front light bar, windshield, panoramic roof, tail light bar
                 VStack(spacing: 7) {
                     Capsule()
                         .fill(Color.cyan.opacity(0.85))

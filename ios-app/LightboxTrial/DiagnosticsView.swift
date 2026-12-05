@@ -5,7 +5,7 @@ struct DiagnosticsView: View {
     @ObservedObject var store: AppSessionStore
 
     private var appVersionLabel: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         return build.isEmpty ? "v\(ver)" : "v\(ver) (Build \(build))"
     }
@@ -13,13 +13,13 @@ struct DiagnosticsView: View {
     var body: some View {
         List {
             Section("领驭 900（LynkPulse）核心能力清单（\(appVersionLabel)）") {
-                statusRow("新能源极光视觉看板：双色油电续航条、矢量四轮胎压图与自定义提醒阈值", done: true)
-                statusRow("油电出行占比分析与 Swift Charts 本地 90 天健康趋势图（12V / 压差 / 里程）", done: true)
-                statusRow("远程查看 WebRTC 多镜头、全屏沉浸、4x 缩放拖动、帧级高清抓拍与远程喊话", done: true)
-                statusRow("远程灯语库、车机内置灯效、凝视场景开关与寻车播报", done: true)
-                statusRow("灯语创作工作室：前 364×28 / 后 246×8 画布、GIF 动图导入、视频裁剪与多作品收藏夹", done: true)
-                statusRow("行车记录仪热点直连、在线预览、字节完整性校验与保存到相册", done: true)
-                statusRow("原生 Swift ADB TCP / RSA-2048 认证、随机热点发现与多屏空间（user 12 / 13 / 100）安装", done: true)
+                statusRow("极光座舱全局视觉与外观主题切换（跟随系统 / 深邃极光 / 纯净浅色）", done: true)
+                statusRow("车辆信息自定义座舱看板：油电续航条、矢量四轮胎压、触控趋势图（含每日里程）与一键分享海报", done: true)
+                statusRow("远程查看 WebRTC 多镜头、全屏 4x 缩放、帧级高清抓拍、远程喊话与内嵌行人停留预警", done: true)
+                statusRow("远程灯语视觉网格、悬浮快捷控灯坞、车机内置灯效、凝视开关与寻车播报", done: true)
+                statusRow("灯语创作工作室：自定义 TTF/OTF 字体（≤10MB）、字号/速度滑块、实车 LED 点阵预览与 GIF/视频导入", done: true)
+                statusRow("行车记录仪热点直连：HTTP Range 断点续传、按日期分组双列画廊与多选批量保存到相册", done: true)
+                statusRow("原生 Swift ADB TCP / RSA-2048 认证、三步极光安装引导与多屏空间（user 12 / 13 / 100）维护", done: true)
                 statusRow("车机应用市场、自定义 APK 推送、清除数据与悬浮窗/无障碍权限体检", done: true)
                 statusRow("iOS 16+ 原生 Siri 快捷指令（AppIntents）、深链唤起与 iPhone Duo 折叠屏分栏自适应", done: true)
             }

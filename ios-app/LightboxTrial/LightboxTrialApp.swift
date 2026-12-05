@@ -45,11 +45,21 @@ enum AppDestination: String, CaseIterable, Identifiable, Hashable {
 @main
 struct LightboxTrialApp: App {
     @StateObject private var store = AppSessionStore()
+    @AppStorage("app_appearance_mode") private var appearanceMode: Int = 0
+
+    private var preferredScheme: ColorScheme? {
+        switch appearanceMode {
+        case 1: return .dark
+        case 2: return .light
+        default: return nil
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
             AdaptiveRootView(store: store)
                 .tint(.teal)
+                .preferredColorScheme(preferredScheme)
         }
     }
 }

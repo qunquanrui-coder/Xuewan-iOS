@@ -669,4 +669,72 @@ final class Phase3ProtocolTests: XCTestCase {
         XCTAssertEqual(list.count, 1)
         XCTAssertEqual(list[0].workName, "临时停靠")
     }
+
+    func testDashcamRangeResumeHelpers() {
+        // Offset calculation
+        XCTAssertEqual(DashcamResumeHelper.resumeOffset(existingBytes: 0, expectedSize: 1000), 0)
+        XCTAssertEqual(DashcamResumeHelper.resumeOffset(existingBytes: 420, expectedSize: 1000), 420)
+        XCTAssertEqual(DashcamResumeHelper.resumeOffset(existingBytes: 1000, expectedSize: 1000), 0)
+        XCTAssertEqual(DashcamResumeHelper.resumeOffset(existingBytes: 1200, expectedSize: 1000), 0)
+        XCTAssertEqual(DashcamResumeHelper.resumeOffset(existingBytes: 512, expectedSize: 0), 512)
+
+        // Range header formatting
+        XCTAssertNil(DashcamResumeHelper.rangeHeaderValue(fromOffset: 0))
+        XCTAssertEqual(DashcamResumeHelper.rangeHeaderValue(fromOffset: 4096), "bytes=4096-")
+
+        // HTTP status resolution (206 append, 200 restart, 416 complete/error, 404 error)
+        XCTAssertEqual(
+            DashcamResumeHelper.resolveResponseAction(statusCode: 206, requestedOffset: 4096, existingBytes: 4096, expectedSize: 8192),
+            .append(startOffset: 4096)
+        )
+        XCTAssertEqual(
+            DashcamResumeHelper.resolveResponseAction(statusCode: 200, requestedOffset: 4096, existingBytes: 4096, expectedSize: 8192),
+            .overwriteFromZero
+        )
+        XCTAssertEqual(
+            DashcamResumeHelper.resolveResponseAction(statusCode: 416, requestedOffset: 8192, existingBytes: 8192, expectedSize: 8192),
+            .alreadyComplete
+        )
+        XCTAssertEqual(
+            DashcamResumeHelper.resolveResponseAction(statusCode: 416, requestedOffset: 9000, existingBytes: 9000, expectedSize: 8192),
+            .httpError(416)
+        )
+        XCTAssertEqual(
+            DashcamResumeHelper.resolveResponseAction(statusCode: 404, requestedOffset: 0, existingBytes: 0, expectedSize: 8192),
+            .httpError(404)
+        )
+
+        // Safe deterministic filename
+        let fname = DashcamResumeHelper.safePartialFilename(host: "192.168.43.1", port: 18080, videoId: "abcd1234", size: 5242880, modifiedAt: 1796400000)
+        XCTAssertEqual(fname, "192_168_43_1_18080_abcd1234_5242880_1796400000.part")
+    }
+
+    func testLightStudioCustomFontValidationAndSpeedScaling() {
+        XCTAssertNil(LightStudioCustomFontValidation.validate(filename: "SmileySans.ttf", byteCount: 2_048_000))
+        XCTAssertNil(LightStudioCustomFontValidation.validate(filename: "SourceHan.OTF", byteCount: LightStudioCanvasSpec.maxCustomFontBytes))
+        XCTAssertNotNil(LightStudioCustomFontValidation.validate(filename: "font.woff2", byteCount: 1024))
+        XCTAssertNotNil(LightStudioCustomFontValidation.validate(filename: "empty.ttf", byteCount: 0))
+        XCTAssertNotNil(LightStudioCustomFontValidation.validate(filename: "huge.ttf", byteCount: LightStudioCanvasSpec.maxCustomFontBytes + 1))
+
+        // Speed clamping & progress wrapping
+        XCTAssertEqual(LightStudioCustomFontValidation.scaledProgress(0.25, motionSpeed: 2.0), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LightStudioCustomFontValidation.scaledProgress(0.6, motionSpeed: 2.0), 0.2, accuracy: 0.0001)
+        XCTAssertEqual(LightStudioCustomFontValidation.scaledProgress(0.4, motionSpeed: 0.1), 0.2, accuracy: 0.0001) // clamped to 0.5
+        XCTAssertEqual(LightStudioCustomFontValidation.scaledProgress(0.5, motionSpeed: 9.0), 0.25, accuracy: 0.0001) // clamped to 2.5 -> 1.25 -> 0.25
+    }
+
+    func testDailyMileageDeltaComputation() {
+        let records = [
+            VehicleTelemetryDailyRecord(day: "2026-12-01", odometerKm: 10000.0),
+            VehicleTelemetryDailyRecord(day: "2026-12-02", odometerKm: 10042.5),
+            VehicleTelemetryDailyRecord(day: "2026-12-03", odometerKm: nil), // missing odometer skipped cleanly
+            VehicleTelemetryDailyRecord(day: "2026-12-04", odometerKm: 10110.0),
+            VehicleTelemetryDailyRecord(day: "2026-12-05", odometerKm: 10110.0)
+        ]
+        let deltas = VehicleTelemetryHistoryStore.dailyMileageDeltas(from: records)
+        XCTAssertEqual(deltas.count, 3)
+        XCTAssertEqual(deltas[0], VehicleDailyMileageDelta(day: "2026-12-02", deltaKm: 42.5))
+        XCTAssertEqual(deltas[1], VehicleDailyMileageDelta(day: "2026-12-04", deltaKm: 67.5))
+        XCTAssertEqual(deltas[2], VehicleDailyMileageDelta(day: "2026-12-05", deltaKm: 0.0))
+    }
 }
